@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v1.8.0 fuer GL.iNet Brume 2 (GL-MT2500 / OpenWrt)
+#  Netzwerk-Core Installer v1.8.1 fuer GL.iNet Brume 2 (GL-MT2500 / OpenWrt)
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
 #
@@ -14,7 +14,7 @@
 #  fuehrt sie im Update-Modus (NC_SELF_UPDATE=1) aus: Hilfsskripte, Statusseite
 #  und App-Liste werden erneuert, Netzwerk und App-Daten bleiben unberuehrt.
 #
-#  Installiert: nano, mosquitto, 18 Anwendungen aus GitHub (Scorch1262),
+#  Installiert: nano, mosquitto, 19 Anwendungen aus GitHub (Scorch1262),
 #  je Anwendung einen Autostart (procd) und die Statusseite "Netzwerk-Core"
 #  (Port 8090) mit Kacheln und Update-Buttons.
 #  Schlaegt etwas wegen fehlendem Internet fehl, laeuft die Installation beim
@@ -56,6 +56,7 @@ overwatch|OverWatch MK2|OverWatch-MK2|8094|main.py|||Lagekarte mit ADS-B, FLARM 
 bambu|Drucker-Dashboard|BambuLab-MQTT-Dashboard-MK6|8000|app.py|||Bambu Lab / Ultimaker / OctoPrint / Formlabs
 outfit|Wetter-Outfit|Wetter-Outfit-Dashboard-MK1|8095|app.py|||Outfit-Vorschlaege nach Wetter und Aktivitaet
 matter|Matter-MQTT-Bridge|Matter-MQTT-Bridge-MK1|8098|app.py|||Matter-Sensoren (Apple Home) ueber einen Matter Server auf Webseite und MQTT
+hmip|HmIP-MQTT-Bridge|HmIP-MQTT-Bridge-MK1|8099|app.py|||Homematic-IP-Sensoren (Access Point) auf Webseite und MQTT
 solar|Huawei-Solar-Dashboard|Huawei-Solar-Dashboard-MK1|8093|app.py|||Huawei-Wechselrichter und Akkus: Webseite und MQTT
 sysmon|System-Monitor MQTT|System-Monitor-MQTT-MK1|8096|main.py|||Systemwerte (CPU, RAM, Temperaturen, Lueftung) des Routers per MQTT senden|--service
 kachel|MQTT Kachel-Dashboard|MQTT-Kachel-Dashboard-MK1|8085|app.py|||MQTT-Topics als Kacheln mit Symbolen und Schwellwerten|
@@ -1056,7 +1057,7 @@ cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 import json, os, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "1.8.0"
+NC_VERSION = "1.8.1"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"
@@ -1449,7 +1450,7 @@ let busy=false;
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e;}
 let last=null,openId=null,helpOpen=false,openSig='';
 const GROUPS=[
-  ['IoT / SmartHome',['mosquitto','flow','dashboard','makro','diagram','kachel','klingel','homekit','solar','matter']],
+  ['IoT / SmartHome',['mosquitto','flow','dashboard','makro','diagram','kachel','klingel','homekit','solar','matter','hmip']],
   ['Planungs Tools',['netzwerkplan','rohrleitung','kabelmanager','ablaufplan']],
   ['Werkstatt',['bambu']],
   ['Sonstiges',['overwatch','outfit','chat','sysmon']]];
