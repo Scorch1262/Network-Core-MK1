@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v1.8.1 fuer GL.iNet Brume 2 (GL-MT2500 / OpenWrt)
+#  Netzwerk-Core Installer v1.9.0 fuer GL.iNet Brume 2 (GL-MT2500 / OpenWrt)
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
 #
@@ -1054,10 +1054,10 @@ NC_SELFUPDATE_EOF
 cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 #!/usr/bin/env python3
 """Netzwerk-Core - Statusseite mit Kacheln und Update-Button."""
-import json, os, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, hmac, json, os, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "1.8.1"
+NC_VERSION = "1.9.0"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"
@@ -1435,7 +1435,7 @@ ul.tips{margin:0;padding-left:20px;color:var(--mut);font-size:14px}ul.tips li{ma
 </style></head><body>
 <header>
  <div><h1>Netzwerk-Core</h1><div class="sub" id="info"></div></div>
- <div class="row" style="margin:0"><button id="self" class="sec">Skript aktualisieren</button><button id="all" class="sec">Alle aktualisieren</button></div>
+ <div class="row" style="margin:0"><button id="lock" class="sec">🔓 Passwort</button><button id="self" class="sec">Skript aktualisieren</button><button id="all" class="sec">Alle aktualisieren</button></div>
 </header>
 <main>
  <div id="err"></div>
@@ -1446,6 +1446,7 @@ ul.tips{margin:0;padding-left:20px;color:var(--mut);font-size:14px}ul.tips li{ma
 <div id="modal" hidden><div class="box" id="mbox"></div></div>
 <script>
 const $=s=>document.querySelector(s);
+{const _f=window.fetch.bind(window);window.fetch=(u,o)=>{o=Object.assign({},o||{});o.headers=Object.assign({'X-NC-Request':'1'},o.headers||{});return _f(u,o);};}
 let busy=false;
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e;}
 let last=null,openId=null,helpOpen=false,openSig='';
@@ -1459,6 +1460,7 @@ function fmtSize(n){return n>=1048576?(n/1048576).toFixed(1)+' MB':n>=1024?Math.
 function render(d){
   last=d;
   const inf=$('#info');inf.textContent='Version '+d.version+' · '+location.hostname;
+  $('#lock').textContent=d.secured?'🔒 Geschützt':'🔓 Passwort';
   if(d.core&&d.core.update){inf.append(' ');inf.append(el('span','badge','Skript-Update '+d.core.remote+' verfügbar'));}
   if(d.core&&d.core.last){inf.append(el('div',d.core.last.indexOf('FEHLER')>=0?'sub bad':'sub',d.core.last));}
   busy=d.running;
@@ -1531,7 +1533,11 @@ function renderSettings(){
     if(a.installed){const x=el('button','del','Deinstallieren');x.disabled=busy;x.onclick=()=>{closeModal();uninst(a);};r.append(x);}
     b.append(r);
   }
-  if(a.manage&&a.installed){
+  if(a.manage&&a.installed&&last&&!last.secured){
+    b.append(el('h4',null,'Einstellungen & Daten'));
+    b.append(el('p','desc','🔒 Sichern und Hochladen enthalten Zugangsdaten und sind erst möglich, wenn die Statusseite ein Passwort hat.'));
+    const g=el('button','sec','Passwort festlegen');g.onclick=()=>{closeModal();secModal();};b.append(g);
+  }else if(a.manage&&a.installed){
     b.append(el('h4',null,'Einstellungen & Daten'));
     const info=el('p','desc','Wird geladen ...');b.append(info);
     const r=el('div','row2');
@@ -1600,8 +1606,32 @@ async function uninst(a){
   await fetch('/api/uninstall?id='+encodeURIComponent(a.id)+'&data='+(del?'delete':'keep'),{method:'POST'});
   $('#log').hidden=false;load();
 }
+function secModal(){
+  const b=$('#mbox');b.replaceChildren(el('h2',null,'Passwort für die Statusseite'));
+  b.append(el('p','desc','Ohne Passwort kann jedes Gerät im Netzwerk Dienste installieren, aktualisieren oder entfernen. Mit Passwort (Benutzer: admin) werden auch Sichern, Hochladen und die HomeKit-Hilfe freigeschaltet. Die Seiten der einzelnen Dienste sind davon nicht betroffen.'));
+  const p1=el('input');p1.type='password';p1.placeholder='Neues Passwort (mind. 8 Zeichen)';p1.autocomplete='new-password';
+  const p2=el('input');p2.type='password';p2.placeholder='Passwort wiederholen';p2.autocomplete='new-password';
+  [p1,p2].forEach(i=>{i.style.cssText='display:block;width:100%;margin:8px 0;padding:10px;border-radius:8px;border:1px solid var(--bd,#444);background:transparent;color:inherit;box-sizing:border-box';});
+  const msg=el('p','desc');const r=el('div','row2');
+  const ok=el('button',null,'Speichern');
+  ok.onclick=async()=>{
+    if(p1.value.length<8){msg.textContent='Mindestens 8 Zeichen.';return;}
+    if(p1.value!==p2.value){msg.textContent='Die Passwörter stimmen nicht überein.';return;}
+    const x=await fetch('/api/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:p1.value})});
+    if(x.ok){msg.textContent='Gespeichert. Seite wird neu geladen - bitte mit Benutzer admin anmelden.';setTimeout(()=>location.reload(),1500);}
+    else{const j=await x.json().catch(()=>({}));msg.textContent=j.error||'Fehler';}
+  };
+  r.append(ok);
+  if(last&&last.secured){const rm=el('button','del','Passwortschutz entfernen');rm.onclick=async()=>{
+    if(!confirm('Passwortschutz wirklich entfernen?'))return;
+    await fetch('/api/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({remove:true})});location.reload();};r.append(rm);}
+  const c=el('button','sec','Schließen');c.onclick=closeModal;r.append(c);
+  b.append(p1,p2,msg,r);helpOpen=true;$('#modal').hidden=false;
+}
+$('#lock').onclick=secModal;
 async function help(id){
   const d=await (await fetch('/api/help?id='+encodeURIComponent(id))).json();
+  if(d.error){alert(d.error);return;}
   const b=$('#mbox');b.replaceChildren(el('h2',null,d.title));
   if(d.creds&&d.creds.length){
     b.append(el('h4',null,'Zugangsdaten (aktuell)'));
@@ -1670,6 +1700,23 @@ def data_ok(rel, repo):
     if os.path.basename(rel) in SKIP_NAMES or any(p in SKIP_DIRS for p in rel.split("/")[:-1]):
         return False
     return preserved(rel) or (bool(repo) and rel not in repo)
+
+
+# Beim Einspielen einer Sicherung sind nur Datendateien erlaubt, nie Programmcode (sonst Codeausfuehrung als root)
+CODE_EXT = (".py", ".pyc", ".pyo", ".pth", ".js", ".mjs", ".cjs", ".sh", ".so", ".dll", ".exe", ".html", ".htm",
+            ".cgi", ".pl", ".lua", ".php", ".ko", ".node", ".bat", ".cmd", ".ash", ".bash", ".ps1")
+DATA_EXT = (".json", ".ini", ".db", ".sqlite", ".sqlite3", ".mbtiles", ".yaml", ".yml", ".csv", ".txt", ".cfg",
+            ".conf", ".toml", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".gpx", ".geojson", ".xml", ".pem", ".key", ".crt")
+MAX_UNPACKED = 600 * 1024 * 1024
+
+
+def restore_ok(rel, kind):
+    low = rel.lower()
+    if low.endswith(CODE_EXT) or os.path.basename(low).startswith("."):
+        return False
+    if kind == "app":
+        return low.endswith(DATA_EXT)
+    return True
 
 
 def collect(app_id):
@@ -1820,6 +1867,8 @@ def restore_zip(app_id, tmp_path):
         ad = os.path.join(APPS_DIR, app_id)
         repo = repo_files(app_id)
         targets = []
+        if sum(i.file_size for i in z.infolist()) > MAX_UNPACKED:
+            return 400, dict(error="Das ZIP ist entpackt zu gro\u00df.")
         for info in z.infolist():
             name = info.filename
             if info.is_dir() or name == "nc-backup.json":
@@ -1829,11 +1878,11 @@ def restore_zip(app_id, tmp_path):
             if name.startswith("app/"):
                 rel = name[4:]
                 dest = safe_join(ad, rel)
-                if dest is None or not data_ok(rel, repo):
+                if dest is None or not data_ok(rel, repo) or not restore_ok(rel, "app"):
                     continue
             elif name.startswith("data/"):
                 dest = safe_join(os.path.join(BASE, "data", app_id), name[5:])
-                if dest is None:
+                if dest is None or not restore_ok(name[5:], "data"):
                     continue
             elif name.startswith("extern/") and app_id in EXTERN:
                 n = name[7:]
@@ -1884,6 +1933,8 @@ def restore_file(app_id, tmp_path, name):
         dest = os.path.join(workdir_of(app_id), name)
     else:
         return 400, dict(error="Unbekannte Datei \"%s\". Bitte die Sicherung (ZIP) dieses Dienstes hochladen." % name)
+    if not restore_ok(os.path.basename(dest), "app"):
+        return 400, dict(error="Dateityp nicht erlaubt: Es k\u00f6nnen nur Einstellungs- und Datendateien eingespielt werden.")
     safety_backup(app_id)
     svc_ctl(app_id, "stop")
     try:
@@ -1915,9 +1966,98 @@ def files_info(app_id):
 
 
 
+# ---- Zugriffsschutz der Statusseite (optionales Passwort, Benutzer "admin") ----
+AUTH_FILE = os.path.join(BASE, "auth.json")
+_auth_cache = [None, None]      # (mtime, inhalt)
+_auth_ok = {}                   # sha256(Authorization) -> gueltig bis
+
+
+def auth_cfg():
+    try:
+        mt = os.stat(AUTH_FILE).st_mtime
+    except OSError:
+        return None
+    if _auth_cache[0] != mt:
+        try:
+            c = json.load(open(AUTH_FILE, encoding="utf-8"))
+            if not (c.get("salt") and c.get("hash")):
+                raise ValueError
+        except Exception:
+            c = {"broken": True}
+        _auth_cache[0], _auth_cache[1] = mt, c
+    return _auth_cache[1]
+
+
+def pw_hash(pw, salt):
+    return hashlib.pbkdf2_hmac("sha256", pw.encode("utf-8"), bytes.fromhex(salt), 100000).hex()
+
+
+def set_password(pw):
+    salt = os.urandom(16).hex()
+    tmp = AUTH_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(dict(user="admin", salt=salt, hash=pw_hash(pw, salt)), f)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, AUTH_FILE)
+    os.sync()
+    _auth_ok.clear()
+
+
+def check_auth(header):
+    cfg = auth_cfg()
+    if cfg is None:
+        return True
+    if cfg.get("broken"):
+        return False
+    key = hashlib.sha256((header or "").encode("utf-8", "replace")).hexdigest()
+    if _auth_ok.get(key, 0) > time.time():
+        return True
+    try:
+        user, _, pw = base64.b64decode((header or "").split(" ", 1)[1]).decode("utf-8").partition(":")
+        ok = hmac.compare_digest(user, cfg.get("user", "admin")) and hmac.compare_digest(pw_hash(pw, cfg["salt"]), cfg["hash"])
+    except Exception:
+        ok = False
+    if ok:
+        if len(_auth_ok) > 50:
+            _auth_ok.clear()
+        _auth_ok[key] = time.time() + 600
+    else:
+        time.sleep(1.0)     # bremst das Durchprobieren von Passwoertern
+    return ok
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
+
+    def _guard(self, post=False):
+        """Anmeldung (falls ein Passwort gesetzt ist) und Schutz vor Aufrufen von fremden Webseiten."""
+        if not check_auth(self.headers.get("Authorization", "")):
+            self.close_connection = True
+            data = json.dumps(dict(error="Anmeldung erforderlich")).encode()
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="Netzwerk-Core", charset="UTF-8"')
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return False
+        if post:
+            org = self.headers.get("Origin")
+            if self.headers.get("X-NC-Request") != "1" or (
+                    org and urllib.parse.urlparse(org).netloc != (self.headers.get("Host") or "")):
+                self.close_connection = True
+                self._send(403, json.dumps(dict(error="Anfrage abgelehnt (fremde Herkunft)")))
+                return False
+        return True
+
+    def _need_pw(self):
+        """Zugangsdaten und Konfigurationen gibt es nur, wenn die Statusseite ein Passwort hat."""
+        if auth_cfg() is None:
+            self.close_connection = True
+            self._send(403, json.dumps(dict(error="Dafür muss zuerst ein Passwort für die Statusseite festgelegt werden (Schloss-Symbol oben).", need_password=True)))
+            return False
+        return True
 
     def _send(self, code, body, ctype="application/json"):
         data = body if isinstance(body, bytes) else body.encode("utf-8")
@@ -1948,6 +2088,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
+        if not self._guard():
+            return
+        if path in ("/api/backup", "/api/help") and not self._need_pw():
+            return
         if path == "/api/files":
             aid, _ = self._app_id()
             if not aid:
@@ -1966,7 +2110,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, INDEX, "text/html")
         elif path == "/api/status":
             refresh_soon()
-            self._send(200, json.dumps(dict(version=NC_VERSION, running=running(),
+            self._send(200, json.dumps(dict(version=NC_VERSION, running=running(), secured=auth_cfg() is not None,
                                             net=net_status(), core=core_status(),
                                             apps=all_status())))
         elif path == "/api/help":
@@ -1982,6 +2126,28 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
+        if not self._guard(post=True):
+            return
+        if u.path == "/api/restore" and not self._need_pw():
+            return
+        if u.path == "/api/auth":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(min(n, 4096)).decode("utf-8")) if n > 0 else {}
+            except Exception:
+                return self._send(400, json.dumps(dict(error="ung\u00fcltige Anfrage")))
+            if body.get("remove"):
+                try:
+                    os.remove(AUTH_FILE)
+                except OSError:
+                    pass
+                _auth_ok.clear()
+                return self._send(200, json.dumps(dict(ok=True, secured=False)))
+            pw = body.get("password")
+            if not isinstance(pw, str) or len(pw) < 8:
+                return self._send(400, json.dumps(dict(error="Das Passwort muss mindestens 8 Zeichen lang sein.")))
+            set_password(pw)
+            return self._send(200, json.dumps(dict(ok=True, secured=True)))
         if u.path == "/api/dhcp":
             mode = urllib.parse.parse_qs(u.query).get("mode", [""])[0]
             if mode not in ("on", "off"):

@@ -85,6 +85,15 @@ Die Kacheln sind in Gruppen geordnet (IoT / SmartHome, Planungs Tools, Werkstatt
 
 ![HomeKit2MQTT-Hilfe](docs/homekit-hilfe.png)
 
+## Sicherheit der Statusseite
+
+- **Passwort:** Über den Button *Passwort* oben rechts lässt sich ein Passwort für die Statusseite festlegen (Benutzer `admin`, mindestens 8 Zeichen, gespeichert als gesalzener Hash in `/root/Netzwerk-Core/auth.json`). Ohne Passwort kann jedes Gerät im Netzwerk Dienste installieren, aktualisieren oder entfernen. Die Seiten der einzelnen Dienste sind davon nicht betroffen.
+- **Sichern, Hochladen, HomeKit-Hilfe:** Diese Funktionen enthalten Zugangsdaten und sind erst nutzbar, wenn ein Passwort gesetzt ist.
+- **Schutz vor fremden Webseiten:** Alle ändernden Aktionen werden nur angenommen, wenn sie von der Statusseite selbst kommen (Herkunftsprüfung). Eine fremde Webseite im Browser kann damit keine Aktionen auslösen.
+- **Einspielen einer Sicherung:** Es werden nur Einstellungs- und Datendateien übernommen (z. B. `.json`, `.ini`, `.db`, Bilder), nie Programmcode wie `.py`, `.js` oder `.sh`.
+- **Passwort vergessen:** `rm /root/Netzwerk-Core/auth.json` per SSH, dann ist die Seite wieder ohne Passwort erreichbar.
+- **Mosquitto:** Der Broker läuft bewusst ohne Anmeldung im lokalen Netz, damit sich alle Dienste ohne Zugangsdaten verbinden. Wer das ändern möchte, richtet in `/etc/mosquitto/mosquitto.conf` eine `password_file` ein und trägt die Zugangsdaten in den Diensten ein.
+
 ## Bereits vorhandene Dienste übernehmen
 
 Läuft auf dem Router schon einer der Dienste, der ohne dieses Script eingerichtet wurde (z. B. in `/root/Outfit-Dashboard`), wird er beim Installieren automatisch erkannt und **übernommen**:
