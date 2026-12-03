@@ -68,7 +68,7 @@ Manuell im Update-Modus: `NC_SELF_UPDATE=1 sh netzwerk-core-install.sh`
 
 ## Einstellungsfenster je Dienst
 
-Die Kacheln sind in Gruppen geordnet (IoT / SmartHome, Planungs Tools, Werkstatt, Sonstiges). Jede kompakte Kachel zeigt nur Name, Version, Status und den Button *Öffnen*. Alles Weitere steckt im Einstellungsfenster (Zahnrad ⚙, ein orangefarbener Punkt zeigt ein verfügbares Update an): Status, Port, Version, *Update/Installieren*, *Deinstallieren*, *Hilfe* (nur HomeKit2MQTT) sowie Sichern und Einspielen der Einstellungen und Daten.
+Die Kacheln sind in Gruppen geordnet (IoT / SmartHome, Planungs Tools, Werkstatt, Sonstiges). Jede kompakte Kachel zeigt das Logo des Dienstes (ein im Programmordner mitgeliefertes Symbol wie `icon.svg`, `icon.png` oder `favicon.ico`, sonst ein passend erzeugtes), Name, Version, Status (farbiger Punkt am Logo) und den Button *Öffnen*. Alles Weitere steckt im Einstellungsfenster (Zahnrad ⚙, ein orangefarbener Punkt zeigt ein verfügbares Update an): Status, Port, Version, *Update/Installieren*, *Deinstallieren*, *Hilfe* (nur HomeKit2MQTT) sowie Sichern und Einspielen der Einstellungen und Daten.
 
 ![Einstellungsfenster](docs/einstellungen.png)
 

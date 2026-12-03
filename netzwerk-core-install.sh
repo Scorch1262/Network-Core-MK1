@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v1.9.0 fuer GL.iNet Brume 2 (GL-MT2500 / OpenWrt)
+#  Netzwerk-Core Installer v1.9.1 fuer GL.iNet Brume 2 (GL-MT2500 / OpenWrt)
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
 #
@@ -1057,7 +1057,7 @@ cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 import base64, hashlib, hmac, json, os, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "1.9.0"
+NC_VERSION = "1.9.1"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"
@@ -1155,6 +1155,46 @@ def app_version(wd, appdir=""):
 OPEN_PORT = {"klingel": 8083}
 
 
+# Eigenes Logo eines Dienstes (nur feste Dateinamen im Programmordner), sonst zeigt die Seite ein erzeugtes Symbol
+ICON_NAMES = ("icon.svg", "logo.svg", "favicon.svg", "icon.png", "logo.png", "favicon.png", "apple-touch-icon.png",
+              "icon.ico", "logo.ico", "favicon.ico")
+ICON_DIRS = ("", "static", "assets", "web", "public", "img", "images", "static/img", "static/images",
+             "static/icons", "icons", "resources", "app/static")
+ICON_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon"}
+_icon_cache = {}
+
+
+def find_icon(app_id):
+    hit = _icon_cache.get(app_id)
+    if hit and time.time() - hit[0] < 120:
+        return hit[1]
+    found = ""
+    ad = os.path.join(APPS_DIR, app_id)
+    if os.path.exists(os.path.join(ad, ".nc_ok")):
+        bases = []
+        try:
+            bases.append(workdir_of(app_id))
+        except Exception:
+            pass
+        bases.append(ad)
+        for b in bases:
+            for sub in ICON_DIRS:
+                for n in ICON_NAMES:
+                    f = os.path.join(b, sub, n) if sub else os.path.join(b, n)
+                    try:
+                        if os.path.isfile(f) and not os.path.islink(f) and 0 < os.path.getsize(f) <= 400 * 1024:
+                            found = f
+                            break
+                    except OSError:
+                        pass
+                if found:
+                    break
+            if found:
+                break
+    _icon_cache[app_id] = (time.time(), found)
+    return found
+
+
 def app_status(a):
     d = os.path.join(APPS_DIR, a["id"])
     installed = os.path.exists(os.path.join(d, ".nc_ok"))
@@ -1165,7 +1205,7 @@ def app_status(a):
                 open_port=OPEN_PORT.get(a["id"], a["port"]), web=True, manage=True, installed=installed,
                 up=port_up(a["port"]),
                 version=app_version(wd, d) if installed else "",
-                help=(a["id"] == "homekit"),
+                help=(a["id"] == "homekit"), icon=bool(find_icon(a["id"])),
                 adopted=(read(os.path.join(BASE, "adopted", a["id"] + ".dir"), 400) or "Dienst") if os.path.exists(os.path.join(BASE, "adopted", a["id"] + ".dir")) else "",
                 update=bool(installed and local and remote and local != remote))
 
@@ -1404,6 +1444,13 @@ main{padding:22px;max-width:1200px;margin:0 auto}
 .head{display:flex;align-items:center;gap:8px}
 .head h3{margin:0;font-size:17px}
 .dot{width:10px;height:10px;border-radius:50%;flex:none}
+.lw{position:relative;flex:none;width:38px;height:38px}
+.lw .dot{position:absolute;right:-3px;bottom:-3px;width:12px;height:12px;border:2px solid var(--card)}
+.logo{width:38px;height:38px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;overflow:hidden}
+.logo svg{width:22px;height:22px}
+.logo.own{background:#fff;padding:3px;box-sizing:border-box}
+.logo img{width:100%;height:100%;object-fit:contain}
+#mbox h2{display:flex;align-items:center;gap:12px}
 .dot.up{background:var(--ok)}.dot.down{background:var(--bad)}
 .desc{margin:0;color:var(--mut);font-size:13px;flex:1}
 .meta{font-size:12px;color:var(--mut)}
@@ -1455,6 +1502,44 @@ const GROUPS=[
   ['Planungs Tools',['netzwerkplan','rohrleitung','kabelmanager','ablaufplan']],
   ['Werkstatt',['bambu']],
   ['Sonstiges',['overwatch','outfit','chat','sysmon']]];
+const GEN={
+ mosquitto:['#7c3aed','<circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="1.8"/><circle cx="19" cy="6" r="1.8"/><circle cx="12" cy="20" r="1.8"/><path d="M6.4 7.2l4 3.4M17.6 7.2l-4 3.4M12 14.5v3.7"/>'],
+ flow:['#2563eb','<rect x="3" y="4" width="7" height="5" rx="1.2"/><rect x="14" y="15" width="7" height="5" rx="1.2"/><path d="M6.5 9v4a2 2 0 0 0 2 2H13M11.5 13l2 2-2 2"/>'],
+ dashboard:['#0891b2','<rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/>'],
+ makro:['#d97706','<path d="M13 3L5 13.5h6L10 21l9-11.5h-6z"/>'],
+ diagram:['#4f46e5','<circle cx="12" cy="5" r="2"/><circle cx="5" cy="18" r="2"/><circle cx="19" cy="18" r="2"/><path d="M11 6.8L6 16.2M13 6.8l5 9.4M7.2 18h9.6"/>'],
+ kachel:['#0d9488','<rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/><circle cx="17" cy="17" r="1.6"/>'],
+ klingel:['#e11d48','<path d="M6 17v-6a6 6 0 0 1 12 0v6l1.5 2h-15z"/><path d="M10 21a2 2 0 0 0 4 0"/>'],
+ homekit:['#ea580c','<path d="M3 11l9-7 9 7"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-6h4v6"/>'],
+ solar:['#ca8a04','<circle cx="12" cy="12" r="4"/><path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/>'],
+ matter:['#0284c7','<circle cx="12" cy="12" r="2.5"/><ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(-60 12 12)"/>'],
+ hmip:['#16a34a','<path d="M5 9a10 10 0 0 1 14 0M8 12.5a6 6 0 0 1 8 0"/><circle cx="12" cy="16" r="1.2"/><path d="M12 17.5V21"/>'],
+ sysmon:['#475569','<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/><path d="M9 13l2-2 2 2 2-3"/>'],
+ netzwerkplan:['#059669','<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>'],
+ rohrleitung:['#0369a1','<path d="M3 7h10a4 4 0 0 1 4 4v10"/><path d="M3 13h4a4 4 0 0 1 4 4v4"/>'],
+ kabelmanager:['#b45309','<path d="M9 3v5M15 3v5"/><path d="M6 8h12v3a6 6 0 0 1-12 0z"/><path d="M12 17v4"/>'],
+ ablaufplan:['#9333ea','<rect x="3" y="4" width="9" height="4" rx="1"/><rect x="8" y="10" width="9" height="4" rx="1"/><rect x="13" y="16" width="8" height="4" rx="1"/>'],
+ bambu:['#15803d','<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12L4 7.5M12 12v9"/>'],
+ overwatch:['#dc2626','<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12l6-6"/><circle cx="12" cy="12" r="1"/>'],
+ outfit:['#c026d3','<path d="M8 3L3 7l3 3 2-1.5V21h8V8.5L18 10l3-3-5-4a4 4 0 0 1-8 0z"/>'],
+ chat:['#0ea5e9','<path d="M4 5h16v11H10l-4 4v-4H4z"/>']};
+function logo(a){
+  const w=el('span','lw');let l;
+  if(a.icon){
+    l=el('span','logo own');const i=document.createElement('img');i.alt='';i.loading='lazy';
+    i.src='/api/icon?id='+encodeURIComponent(a.id);
+    i.onerror=()=>{const g=genLogo(a.id);l.replaceWith(g);};
+    l.append(i);
+  }else l=genLogo(a.id);
+  w.append(l,el('span','dot '+(a.up?'up':'down')));
+  return w;
+}
+function genLogo(id){
+  const g=GEN[id]||['#64748b','<circle cx="12" cy="12" r="6"/>'];
+  const s=el('span','logo');s.style.background=g[0];
+  s.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+g[1]+'</svg>';
+  return s;
+}
 function closeModal(){openId=null;helpOpen=false;openSig='';$('#modal').hidden=true;}
 function fmtSize(n){return n>=1048576?(n/1048576).toFixed(1)+' MB':n>=1024?Math.round(n/1024)+' KB':n+' B';}
 function render(d){
@@ -1468,7 +1553,7 @@ function render(d){
   const root=$('#grid');root.replaceChildren();
   const mk=a=>{
     const t=el('div','tile'),h=el('div','head');
-    h.append(el('span','dot '+(a.up?'up':'down')),el('h3',null,a.name));
+    h.append(logo(a),el('h3',null,a.name));
     if(a.version)h.append(el('span','ver','v'+a.version));
     t.append(h);
     const r=el('div','row');
@@ -1501,7 +1586,7 @@ function renderSettings(){
   if(!a){closeModal();return;}
   openSig=JSON.stringify([a,busy]);
   const b=$('#mbox');b.replaceChildren();
-  const h=el('h2');h.append(el('span','dot '+(a.up?'up':'down')),' '+a.name);b.append(h);
+  const h=el('h2');h.append(logo(a),el('span',null,a.name));b.append(h);
   b.append(el('p','desc',a.desc));
   const c=el('div','cred');
   const stat=a.up?'läuft':(a.installed?'gestoppt':'nicht installiert');
@@ -2106,6 +2191,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_file(tf, "%s-daten-%s.zip" % (aid, time.strftime("%Y%m%d-%H%M")))
             finally:
                 tf.close()
+        if path == "/api/icon":
+            aid, _ = self._app_id()
+            f = find_icon(aid) if aid else ""
+            if not f:
+                return self._send(404, json.dumps(dict(error="kein Logo")))
+            try:
+                data = open(f, "rb").read()
+            except OSError:
+                return self._send(404, json.dumps(dict(error="kein Logo")))
+            self.send_response(200)
+            self.send_header("Content-Type", ICON_TYPES.get(os.path.splitext(f)[1].lower(), "application/octet-stream"))
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "max-age=300")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path == "/":
             self._send(200, INDEX, "text/html")
         elif path == "/api/status":
