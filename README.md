@@ -7,7 +7,7 @@ Ein-Klick-Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)**: Das S
 ## Was wird installiert?
 
 - `nano`, `mosquitto` (MQTT-Broker, Port 1883)
-- 19 Anwendungen aus GitHub, jeweils mit Autostart (procd)
+- 20 Anwendungen aus GitHub, jeweils mit Autostart (procd)
 - die Statusseite **Netzwerk-Core** auf Port **8090**
 
 | Anwendung | Port |
@@ -23,6 +23,7 @@ Ein-Klick-Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)**: Das S
 | Huawei-Solar-Dashboard | 8093 |
 | Matter-MQTT-Bridge | 8098 (braucht einen Matter Server, siehe Repo) |
 | HmIP-MQTT-Bridge | 8099 |
+| Bosch-WP-Dashboard | 8084 |
 | MQTT Kachel-Dashboard | 8085 |
 | Klingelbildschirm (MK3) | 8081 / 8082 (Anzeigen), 8083 (Einrichtung, Button *Öffnen*) |
 | Rohrleitungsplan | 8087 |

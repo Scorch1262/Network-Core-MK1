@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v1.9.1 fuer GL.iNet Brume 2 (GL-MT2500 / OpenWrt)
+#  Netzwerk-Core Installer v1.9.2 fuer GL.iNet Brume 2 (GL-MT2500 / OpenWrt)
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
 #
@@ -58,6 +58,7 @@ outfit|Wetter-Outfit|Wetter-Outfit-Dashboard-MK1|8095|app.py|||Outfit-Vorschlaeg
 matter|Matter-MQTT-Bridge|Matter-MQTT-Bridge-MK1|8098|app.py|||Matter-Sensoren (Apple Home) ueber einen Matter Server auf Webseite und MQTT
 hmip|HmIP-MQTT-Bridge|HmIP-MQTT-Bridge-MK1|8099|app.py|||Homematic-IP-Sensoren (Access Point) auf Webseite und MQTT
 solar|Huawei-Solar-Dashboard|Huawei-Solar-Dashboard-MK1|8093|app.py|||Huawei-Wechselrichter und Akkus: Webseite und MQTT
+bosch|Bosch-WP-Dashboard|Bosch-WP-Dashboard-MK1|8084|app.py|||Bosch-Waermepumpe (Connect-Key K40RF) auf Webseite und MQTT
 sysmon|System-Monitor MQTT|System-Monitor-MQTT-MK1|8096|main.py|||Systemwerte (CPU, RAM, Temperaturen, Lueftung) des Routers per MQTT senden|--service
 kachel|MQTT Kachel-Dashboard|MQTT-Kachel-Dashboard-MK1|8085|app.py|||MQTT-Topics als Kacheln mit Symbolen und Schwellwerten|
 klingel|Klingelbildschirm|MQTT-Klingelbildschirm-MK3|8081|@install.sh|||Klingel-Dashboard mit Kamerabild und Tueroeffner (Einrichtung: Port 8083)|
@@ -205,7 +206,7 @@ NC_PYYAML_EOF
 }
 
 # Anwendungen, deren Web-Port in einer Konfigurationsdatei steht (nicht per Argument)
-PORT_CFG_IDS="netzwerkplan rohrleitung kabelmanager ablaufplan overwatch sysmon solar"
+PORT_CFG_IDS="netzwerkplan rohrleitung kabelmanager ablaufplan overwatch sysmon solar bosch"
 # Port in System-Monitor-MQTT-MK1.json ("web.port") setzen; Datei wird bei Bedarf angelegt (Standardport 8095 ist belegt)
 set_sysmon_port() {   # datei port
     python3 - "$1" "$2" <<'NC_PYSYSMON_EOF'
@@ -234,7 +235,7 @@ NC_PYSYSMON_EOF
 set_app_port() {   # id workdir port
     case "$1" in
         sysmon) set_sysmon_port "$2/System-Monitor-MQTT-MK1.json" "$3" ;;
-        solar) set_sysmon_port "$2/config.json" "$3" ;;
+        solar|bosch) set_sysmon_port "$2/config.json" "$3" ;;
         netzwerkplan|rohrleitung|kabelmanager|ablaufplan) set_json_port "$2/config.json" "$3" ;;
         overwatch) set_yaml_port "$2/config.yaml" "$3" ;;
     esac
@@ -1057,7 +1058,7 @@ cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 import base64, hashlib, hmac, json, os, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "1.9.1"
+NC_VERSION = "1.9.2"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"
@@ -1498,7 +1499,7 @@ let busy=false;
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e;}
 let last=null,openId=null,helpOpen=false,openSig='';
 const GROUPS=[
-  ['IoT / SmartHome',['mosquitto','flow','dashboard','makro','diagram','kachel','klingel','homekit','solar','matter','hmip']],
+  ['IoT / SmartHome',['mosquitto','flow','dashboard','makro','diagram','kachel','klingel','homekit','solar','matter','hmip','bosch']],
   ['Planungs Tools',['netzwerkplan','rohrleitung','kabelmanager','ablaufplan']],
   ['Werkstatt',['bambu']],
   ['Sonstiges',['overwatch','outfit','chat','sysmon']]];
@@ -1514,6 +1515,7 @@ const GEN={
  solar:['#ca8a04','<circle cx="12" cy="12" r="4"/><path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/>'],
  matter:['#0284c7','<circle cx="12" cy="12" r="2.5"/><ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="4" transform="rotate(-60 12 12)"/>'],
  hmip:['#16a34a','<path d="M5 9a10 10 0 0 1 14 0M8 12.5a6 6 0 0 1 8 0"/><circle cx="12" cy="16" r="1.2"/><path d="M12 17.5V21"/>'],
+ bosch:['#dc2626','<path d="M12 3c3 4 5 6.5 5 9.5a5 5 0 0 1-10 0C7 9.5 9 7 12 3z"/><path d="M10 13.5a2 2 0 0 0 4 0"/>'],
  sysmon:['#475569','<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/><path d="M9 13l2-2 2 2 2-3"/>'],
  netzwerkplan:['#059669','<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>'],
  rohrleitung:['#0369a1','<path d="M3 7h10a4 4 0 0 1 4 4v10"/><path d="M3 13h4a4 4 0 0 1 4 4v4"/>'],
