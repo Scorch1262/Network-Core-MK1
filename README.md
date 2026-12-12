@@ -49,6 +49,26 @@ Der Router braucht dafür Internet. Fehlt es, setzt sich die Installation beim n
 
 Danach ist die Statusseite unter `http://<Router-IP>:8090/` erreichbar.
 
+## Installation auf Ubuntu
+
+Das Skript läuft ohne Änderung auch auf einem frisch installierten Ubuntu (oder Debian) mit systemd, auf PC, Server, Raspberry Pi oder in einer VM. Es erkennt das System selbst:
+
+```sh
+scp netzwerk-core-install.sh benutzer@<IP>:~/
+ssh benutzer@<IP>
+sudo sh netzwerk-core-install.sh
+```
+
+Was auf Ubuntu anders ist als auf dem Brume 2:
+
+- Pakete kommen per `apt` (`nano`, `curl`, `python3`, `python3-pip`, `mosquitto`, bei Bedarf `ffmpeg`, `nodejs`). Mosquitto bekommt die Datei `/etc/mosquitto/conf.d/netzwerk-core.conf` (Port 1883, anonym wie auf dem Brume).
+- Jede Anwendung läuft als systemd-Dienst `nc-<Name>`. Protokoll: `journalctl -u nc-<Name>`. Neustart: Button im Einstellungsfenster oder `systemctl restart nc-<Name>`.
+- Die Netzwerk-Umstellung (Bridge, DHCP-Server) entfällt, die Kachel *Netzwerk* erscheint nicht. Netzwerk und DHCP verwaltet Ubuntu selbst.
+- Bereits vorhandene Dienste werden nicht übernommen (nur auf dem Brume). Der Klingelbildschirm läuft direkt aus `klingel_server.py`.
+- Ist die Firewall `ufw` aktiv, öffnet das Skript die Ports der installierten Anwendungen selbst.
+- Der Pfad bleibt `/root/Netzwerk-Core`. Die Statusseite liegt unter `http://<IP>:8090/`.
+- Selbst-Update, Backup, Passwortschutz und Update-Anzeige funktionieren wie auf dem Brume.
+
 ## Netzwerkmodus
 
 Am Ende stellt das Skript den Router auf **Netzwerkteilnehmer ohne Routing** um: LAN- und WAN-Port liegen in einer Bridge, die IP kommt per DHCP, der eigene DHCP-Server ist aus.

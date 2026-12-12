@@ -1,8 +1,11 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v1.9.3 fuer GL.iNet Brume 2 (GL-MT2500 / OpenWrt)
+#  Netzwerk-Core Installer v1.10.0 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
+#  Ubuntu/Debian (als root):    sudo sh netzwerk-core-install.sh
+#  Das Skript erkennt das System selbst: OpenWrt (opkg, procd) oder Linux mit
+#  systemd (apt, systemd-Dienste). Auf Ubuntu entfaellt die Netzwerk-Umstellung.
 #
 #  Stellt den Router zuletzt auf "Netzwerkteilnehmer ohne Routing" um (LAN- und
 #  WAN-Port in einer Bridge, IP per DHCP, DHCP-Server aus; per Statusseite oder
@@ -15,15 +18,25 @@
 #  und App-Liste werden erneuert, Netzwerk und App-Daten bleiben unberuehrt.
 #
 #  Installiert: nano, mosquitto, 19 Anwendungen aus GitHub (Scorch1262),
-#  je Anwendung einen Autostart (procd) und die Statusseite "Netzwerk-Core"
+#  je Anwendung einen Autostart (procd bzw. systemd) und die Statusseite "Netzwerk-Core"
 #  (Port 8090) mit Kacheln und Update-Buttons.
 #  Schlaegt etwas wegen fehlendem Internet fehl, laeuft die Installation beim
 #  naechsten Routerstart automatisch weiter (nc-firstrun).
 # ============================================================================
 BASE=/root/Netzwerk-Core
 
-[ "$(id -u)" = "0" ] || { echo "Bitte als root ausfuehren."; exit 1; }
+[ "$(id -u)" = "0" ] || { echo "Bitte als root ausfuehren (Ubuntu: sudo sh netzwerk-core-install.sh)."; exit 1; }
+
+# System erkennen: OpenWrt (Brume 2) oder normales Linux mit systemd (Ubuntu/Debian)
+if [ -f /etc/openwrt_release ]; then
+    NC_OS=openwrt; INITD=/etc/init.d
+else
+    NC_OS=linux; INITD="$BASE/initd"
+    command -v systemctl >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1 \
+        || { echo "FEHLER: benoetigt OpenWrt oder ein Linux mit systemd und apt (Ubuntu/Debian)."; exit 1; }
+fi
 mkdir -p "$BASE/bin" "$BASE/apps" "$BASE/run"
+if [ "$NC_OS" = linux ]; then mkdir -p "$INITD"; fi
 
 # Kopie dieses Skripts behalten (Selbstheilung der Statusseite nach Stromausfall/Neustart)
 if [ -f "$0" ] && [ "$0" != "$BASE/netzwerk-core-install.sh" ] && grep -q 'NC_SELF_UPDATE' "$0" 2>/dev/null; then
@@ -91,7 +104,95 @@ BASE=/root/Netzwerk-Core
 OWNER=Scorch1262
 CONF="$BASE/apps.conf"
 
+# System: OpenWrt (procd, opkg) oder Linux mit systemd (Ubuntu/Debian, apt)
+if [ -f /etc/openwrt_release ]; then
+    NC_OS=openwrt; INITD=/etc/init.d
+else
+    NC_OS=linux; INITD="$BASE/initd"
+    export PIP_BREAK_SYSTEM_PACKAGES=1 DEBIAN_FRONTEND=noninteractive
+fi
+
 log() { echo "[$(date '+%F %T')] $*"; }
+
+# Prozessliste (pid zuerst), offene TCP-Ports, Dienstprotokoll
+nc_ps() { if [ "$NC_OS" = openwrt ]; then ps 2>/dev/null; else ps -eo pid,args 2>/dev/null; fi; }
+nc_listen() { if [ "$NC_OS" = openwrt ]; then netstat -lnt 2>/dev/null; else ss -lnt 2>/dev/null; fi; }
+nc_logs() {   # id: letzte Protokollzeilen des Dienstes nc-<id>
+    if [ "$NC_OS" = openwrt ]; then logread 2>/dev/null | grep -F "nc-$1" | tail -n 8
+    else journalctl -t "nc-$1" -n 8 --no-pager -o cat 2>/dev/null; fi
+}
+
+# Linux: Dienst wie unter OpenWrt per "$INITD/<name> start|stop|restart|enable|disable" bedienen
+nc_wrapper() {   # name
+    mkdir -p "$INITD"
+    cat > "$INITD/$1" <<'NC_WRAP_EOF'
+#!/bin/sh
+u="$(basename "$0").service"
+case "$1" in
+    start|stop|restart|enable|disable) systemctl "$1" "$u" >/dev/null 2>&1 ;;
+    reload) systemctl restart "$u" >/dev/null 2>&1 ;;
+    status) systemctl is-active "$u" ;;
+esac
+NC_WRAP_EOF
+    chmod +x "$INITD/$1"
+}
+nc_unit_write() {   # name beschreibung startbefehl [weitere [Service]-Zeilen]
+    cat > "/etc/systemd/system/$1.service" <<NC_UNIT_EOF
+[Unit]
+Description=$2
+After=network-online.target mosquitto.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=$3
+Restart=always
+RestartSec=5
+SyslogIdentifier=$1
+$4
+
+[Install]
+WantedBy=multi-user.target
+NC_UNIT_EOF
+    nc_wrapper "$1"
+    systemctl daemon-reload >/dev/null 2>&1
+}
+nc_unit_rm() {   # name (nur Linux)
+    _n="${1:?}"
+    systemctl disable --now "$_n.service" >/dev/null 2>&1
+    rm -f "/etc/systemd/system/$_n.service"
+    rm -f "${INITD:?}/$_n"
+    systemctl daemon-reload >/dev/null 2>&1
+}
+nc_fw_open() {   # port: nur wenn die Ubuntu-Firewall (ufw) aktiv ist
+    [ "$NC_OS" = linux ] && command -v ufw >/dev/null 2>&1 \
+        && ufw status 2>/dev/null | grep -q '^Status: active' \
+        && ufw allow "$1/tcp" >/dev/null 2>&1 && log "  Firewall (ufw): Port $1 freigegeben"
+    return 0
+}
+nc_pkgs_linux() {   # Pakete fuer Ubuntu/Debian
+    n=0
+    until apt-get update -y; do
+        n=$((n+1)); [ $n -ge 5 ] && { log "apt-get update fehlgeschlagen"; return 1; }
+        sleep 10
+    done
+    apt-get install -y nano curl ca-certificates python3 python3-pip iproute2 procps mosquitto mosquitto-clients \
+        || log "WARNUNG: nicht alle Pakete installierbar"
+    command -v python3 >/dev/null || { log "FEHLER: python3 fehlt"; return 1; }
+    command -v curl >/dev/null || { log "FEHLER: curl fehlt"; return 1; }
+    return 0
+}
+nc_mosquitto_linux() {   # Broker im Netzwerk erreichbar machen (wie auf dem Brume)
+    mkdir -p /etc/mosquitto/conf.d
+    cat > /etc/mosquitto/conf.d/netzwerk-core.conf <<MQ_EOF
+listener 1883 0.0.0.0
+allow_anonymous true
+MQ_EOF
+    nc_wrapper mosquitto
+    systemctl enable mosquitto >/dev/null 2>&1
+    systemctl restart mosquitto >/dev/null 2>&1
+    nc_fw_open 1883
+}
 
 # Datei nur kopieren, wenn das Ziel sie noch nicht hat (BusyBox-cp kennt kein "-n")
 cp_n() {   # quelle zielordner
@@ -267,7 +368,7 @@ fetch_repo() {   # repo tmpdir
 # Dateien, die beim Update NICHT ueberschrieben werden (Nutzerdaten)
 is_preserved() {
     case "$1" in
-        System-Monitor-MQTT-MK1.json|*/System-Monitor-MQTT-MK1.json|config.json|*/config.json|markers.json|*/markers.json|config.yaml|*/config.yaml|*.mbtiles) return 0 ;;
+        System-Monitor-MQTT-MK1.json|*/System-Monitor-MQTT-MK1.json|config.json|*/config.json|config.ini|*/config.ini|markers.json|*/markers.json|config.yaml|*/config.yaml|*.mbtiles) return 0 ;;
         *.db|*.sqlite|*.sqlite3) return 0 ;;
         data/*|*/data/*|daten/*|*/daten/*|uploads/*|*/uploads/*) return 0 ;;
         print_history/*|*/print_history/*) return 0 ;;
@@ -337,7 +438,11 @@ python_deps() {
             echo "$out" | while IFS= read -r l; do log "  $l"; done
             skipped=$(echo "$out" | sed -n 's/^SKIPPED //p' | tr '\n' ' ')
             if echo " $skipped" | grep -q ' pillow '; then
-                opkg install python3-pillow >/dev/null 2>&1 && log "  python3-pillow per opkg installiert"
+                if [ "$NC_OS" = openwrt ]; then
+                    opkg install python3-pillow >/dev/null 2>&1 && log "  python3-pillow per opkg installiert"
+                else
+                    apt-get install -y python3-pil >/dev/null 2>&1 && log "  python3-pil per apt installiert"
+                fi
             fi
             if [ $rc -ne 0 ]; then log "FEHLER: erforderliche Pakete fehlen (siehe oben)"; return 1; fi
             [ -n "$skipped" ] && log "HINWEIS: optionale Pakete fehlen: $skipped- betrifft nur Funktionen, die sie brauchen (z. B. PDF mit Bildern)"
@@ -352,9 +457,14 @@ python_deps() {
 # auf dem Router) werden durch die JavaScript-Ersatzmodule in $BASE/shims ersetzt.
 node_deps() {
     if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
-        log "Installiere Node.js (opkg: node, node-npm) ..."
-        opkg update >/dev/null 2>&1
-        opkg install node node-npm || { log "FEHLER: Pakete node/node-npm sind nicht installierbar"; return 1; }
+        if [ "$NC_OS" = openwrt ]; then
+            log "Installiere Node.js (opkg: node, node-npm) ..."
+            opkg update >/dev/null 2>&1
+            opkg install node node-npm || { log "FEHLER: Pakete node/node-npm sind nicht installierbar"; return 1; }
+        else
+            log "Installiere Node.js (apt: nodejs, npm) ..."
+            apt-get install -y nodejs npm || { log "FEHLER: Pakete nodejs/npm sind nicht installierbar"; return 1; }
+        fi
     fi
     command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 || { log "FEHLER: node/npm fehlt"; return 1; }
     log "Node.js $(node -v), npm $(npm -v)"
@@ -403,6 +513,7 @@ init_homekit() {
 # Einstellungen bleiben unveraendert am bisherigen Ort, die Kachel wird damit verknuepft.
 adopt_app() {   # id  -> 0 = uebernommen
     id="$1"; appdir="$BASE/apps/$id"
+    [ "$NC_OS" = openwrt ] || return 1     # Uebernahme alter Dienste nur auf dem Brume
     [ -f "$appdir/.nc_ok" ] && return 1
     if [ -e "$appdir" ] && [ ! -L "$appdir" ] && [ -n "$(ls -A "$appdir" 2>/dev/null)" ]; then return 1; fi
     [ -f "$BASE/bin/nc-adopt.py" ] || return 1
@@ -506,10 +617,18 @@ deploy_app() {   # id
         mkdir -p "$tmp/keep"
         oldwd=$(cat "$appdir/.nc_workdir" 2>/dev/null); [ -d "$oldwd" ] || oldwd="$appdir"
         for f in "$oldwd"/*.json "$appdir"/*.json; do [ -f "$f" ] && cp_n "$f" "$tmp/keep"; done
-        /etc/init.d/nc-$id stop 2>/dev/null
+        "$INITD/nc-$id" stop 2>/dev/null
         find "$appdir" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
     fi
     echo "$repo" > "$appdir/.nc_repo"
+
+    # Linux: der Installer des Klingelbildschirms ist fuer OpenWrt - hier laeuft klingel_server.py direkt (ffmpeg per apt)
+    if [ "$NC_OS" = linux ]; then
+        case "$entry" in
+            @*) entry=klingel_server.py
+                command -v ffmpeg >/dev/null 2>&1 || { log "Installiere ffmpeg (apt) ..."; apt-get install -y ffmpeg >/dev/null 2>&1 || log "WARNUNG: ffmpeg nicht installierbar - RTSP-Kameras gehen erst nach: apt-get install ffmpeg"; } ;;
+        esac
+    fi
 
     # Repos mit eigenem Installer (z. B. Klingelbildschirm: ffmpeg, Autostart, Konfig)
     case "$entry" in
@@ -529,7 +648,7 @@ deploy_app() {   # id
             for sv in $svs; do "$sv" stop >/dev/null 2>&1; done
             sleep 2
             for sig in TERM KILL; do
-                for pid in $(ps 2>/dev/null | grep -i -e "$id" -e doorbell | grep -v -e grep -e Netzwerk-Core | awk '{print $1}'); do
+                for pid in $(nc_ps | grep -i -e "$id" -e doorbell | grep -v -e grep -e Netzwerk-Core | awk '{print $1}'); do
                     [ "$pid" = "$$" ] && continue
                     [ "$sig" = TERM ] && log "Beende alten Prozess $pid"
                     kill -$sig "$pid" 2>/dev/null
@@ -541,7 +660,7 @@ deploy_app() {   # id
                 "$sv" start >/dev/null 2>&1
             done
             sleep 6
-            if netstat -lnt 2>/dev/null | grep -q ":$port "; then
+            if nc_listen | grep -q ":$port "; then
                 log "OK: $name laeuft auf Port $port"
             elif [ $rc -ne 0 ]; then
                 log "FEHLER: $inst fehlgeschlagen und $name lauscht nicht auf Port $port"; rm -rf "$tmp"; return 1
@@ -610,6 +729,9 @@ exec env $envs $interp "$entry" $args
 RUN_EOF
     chmod +x "$BASE/run/$id.sh"
 
+    if [ "$NC_OS" = linux ]; then
+        nc_unit_write "nc-$id" "Netzwerk-Core: $name" "/bin/sh $BASE/run/$id.sh" "TimeoutStopSec=15"
+    else
     cat > "/etc/init.d/nc-$id" <<INIT_EOF
 #!/bin/sh /etc/rc.common
 START=95
@@ -625,19 +747,21 @@ start_service() {
 }
 INIT_EOF
     chmod +x "/etc/init.d/nc-$id"
-    "/etc/init.d/nc-$id" enable
-    "/etc/init.d/nc-$id" restart
+    fi
+    "$INITD/nc-$id" enable
+    "$INITD/nc-$id" restart
+    nc_fw_open "$port"
 
     echo "$sha" > "$appdir/.nc_sha"
     touch "$appdir/.nc_ok"
     rm -rf "$tmp"
 
     sleep 5
-    if netstat -lnt 2>/dev/null | grep -q ":$port "; then
+    if nc_listen | grep -q ":$port "; then
         log "OK: $name laeuft auf Port $port"
     else
-        log "WARNUNG: $name lauscht nicht auf Port $port - Log: logread | grep nc-$id"
-        logread 2>/dev/null | grep -F "nc-$id" | tail -n 8 | while IFS= read -r l; do log "  | $l"; done
+        log "WARNUNG: $name lauscht nicht auf Port $port - Log: $([ "$NC_OS" = openwrt ] && echo "logread | grep nc-$id" || echo "journalctl -u nc-$id")"
+        nc_logs "$id" | while IFS= read -r l; do log "  | $l"; done
     fi
     return 0
 }
@@ -676,14 +800,14 @@ appdir="$BASE/apps/$id"
 log "Deinstalliere $name (Daten: $([ "$mode" = delete ] && echo loeschen || echo behalten)) ..."
 
 # Autostart-Dienste stoppen und entfernen (eigener Dienst + ggf. vom Repo-Installer angelegte)
-for s in "/etc/init.d/nc-$id" $(grep -l -e "$appdir/" /etc/init.d/* 2>/dev/null); do
+for s in "$INITD/nc-$id" $(grep -l -e "$appdir/" "$INITD"/* 2>/dev/null); do
     [ -f "$s" ] || continue
-    case "$s" in /etc/init.d/nc-core|/etc/init.d/nc-firstrun) continue ;; esac
+    case "$s" in "$INITD/nc-core"|"$INITD/nc-firstrun") continue ;; esac
     "$s" stop >/dev/null 2>&1; "$s" disable >/dev/null 2>&1
-    rm -f "$s"; log "Dienst entfernt: $(basename "$s")"
+    if [ "$NC_OS" = linux ]; then nc_unit_rm "$(basename "$s")"; else rm -f "$s"; fi; log "Dienst entfernt: $(basename "$s")"
 done
 # uebrig gebliebene Prozesse der Anwendung beenden
-for pid in $(ps 2>/dev/null | grep -F "$appdir/" | grep -v grep | awk '{print $1}'); do
+for pid in $(nc_ps | grep -F "$appdir/" | grep -v grep | awk '{print $1}'); do
     [ "$pid" = "$$" ] || kill "$pid" 2>/dev/null
 done
 
@@ -1035,7 +1159,7 @@ if NC_SELF_UPDATE=1 NC_SKIP_NETWORK=1 /bin/sh "$f"; then
     sync
     say "Selbst-Update $(date '+%H:%M'): Version ${oldv:-?} -> ${newv:-?} abgeschlossen."
     # Statusseite erst ganz zum Schluss neu starten (dieses Skript wird von ihr gestartet)
-    ( sleep 3; /etc/init.d/nc-core restart ) >/dev/null 2>&1 &
+    ( sleep 3; "$INITD/nc-core" restart ) >/dev/null 2>&1 &
     exit 0
 fi
 
@@ -1046,7 +1170,7 @@ if [ -d "$BASE/backup-core/bin" ]; then
     log "Rollback abgeschlossen."
 fi
 rm -rf "$tmp"
-( sleep 3; /etc/init.d/nc-core restart ) >/dev/null 2>&1 &
+( sleep 3; "$INITD/nc-core" restart ) >/dev/null 2>&1 &
 exit 1
 NC_SELFUPDATE_EOF
 
@@ -1059,7 +1183,7 @@ cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 import base64, hashlib, hmac, json, os, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "1.9.3"
+NC_VERSION = "1.10.0"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"
@@ -1221,6 +1345,7 @@ def all_status():
     return apps
 
 
+INITD = os.environ.get("NC_INITD", "/etc/init.d")   # Ubuntu: $BASE/initd (Wrapper um systemd)
 NET = os.path.join(BASE, "bin", "nc-network.sh")
 UNINSTALL = os.path.join(BASE, "bin", "nc-uninstall.sh")
 
@@ -1837,17 +1962,17 @@ def collect(app_id):
 
 def svc_for(app_id):
     out = []
-    p = "/etc/init.d/nc-" + app_id
+    p = os.path.join(INITD, "nc-" + app_id)
     if os.path.exists(p):
         out.append(p)
     elif [x for x in read(os.path.join(BASE, "adopted", app_id + ".svc"), 4000).split() if os.path.exists(x)]:
         out.extend(x for x in read(os.path.join(BASE, "adopted", app_id + ".svc"), 4000).split() if os.path.exists(x))
-    elif app_id == "mosquitto" and os.path.exists("/etc/init.d/mosquitto"):
-        out.append("/etc/init.d/mosquitto")
+    elif app_id == "mosquitto" and os.path.exists(os.path.join(INITD, "mosquitto")):
+        out.append(os.path.join(INITD, "mosquitto"))
     elif app_id == "klingel":
         try:
-            for n in sorted(os.listdir("/etc/init.d")):
-                fp = os.path.join("/etc/init.d", n)
+            for n in sorted(os.listdir(INITD)):
+                fp = os.path.join(INITD, n)
                 if n.startswith("nc-") or not os.path.isfile(fp):
                     continue
                 if re.search(r"klingel|doorbell", read(fp, 20000), re.I):
@@ -1881,7 +2006,7 @@ def restart_service(app_id):
                 break
         with open(LOG, "a") as f:
             f.write(("%s l\u00e4uft wieder (Port %s).\n" % (app_id, port)) if ok else
-                    ("WARNUNG: %s antwortet nach 40 s nicht auf Port %s - Protokoll mit logread pr\u00fcfen.\n" % (app_id, port)))
+                    ("WARNUNG: %s antwortet nach 40 s nicht auf Port %s - Protokoll pr\u00fcfen (OpenWrt: logread, Ubuntu: journalctl -u nc-%s).\n" % (app_id, port, app_id)))
     finally:
         _restoring = False
 
@@ -2591,6 +2716,9 @@ main() {
     done
 
     # 2) Pakete
+    if [ "$NC_OS" = linux ]; then
+        nc_pkgs_linux || return 1
+    else
     n=0
     until opkg update; do
         n=$((n+1)); [ $n -ge 5 ] && { log "opkg update fehlgeschlagen"; return 1; }
@@ -2609,9 +2737,10 @@ main() {
     # aeltere pip-Versionen (OpenWrt 21.02) finden sonst keine fertigen Pakete
     python3 -m pip install --no-cache-dir --disable-pip-version-check --upgrade pip >/dev/null 2>&1 \
         || log "WARNUNG: pip-Update fehlgeschlagen"
+    fi
 
     # 3) Zeitzone (Apps nutzen Router-Zeit)
-    if [ "$(uci -q get system.@system[0].zonename)" = "UTC" ] || [ -z "$(uci -q get system.@system[0].zonename)" ]; then
+    if [ "$NC_OS" = openwrt ] && { [ "$(uci -q get system.@system[0].zonename)" = "UTC" ] || [ -z "$(uci -q get system.@system[0].zonename)" ]; }; then
         uci set system.@system[0].zonename='Europe/Berlin'
         uci set system.@system[0].timezone='CET-1CEST,M3.5.0,M10.5.0/3'
         uci commit system
@@ -2619,6 +2748,9 @@ main() {
     fi
 
     # 4) Mosquitto
+    if [ "$NC_OS" = linux ]; then
+        nc_mosquitto_linux
+    else
     mkdir -p /etc/mosquitto/data
     chown mosquitto:mosquitto /etc/mosquitto/data 2>/dev/null
     cat > /etc/mosquitto/mosquitto.conf <<MQ_EOF
@@ -2631,22 +2763,28 @@ log_dest syslog
 MQ_EOF
     /etc/init.d/mosquitto enable
     /etc/init.d/mosquitto restart
+    fi
 
     # 5) Anwendungen
     for id in $(active_ids); do deploy_app "$id" || log "Anwendung $id uebersprungen (siehe oben)"; done
 
     # 6) Statusseite (Init-Skript /etc/init.d/nc-core wird vom Hauptskript angelegt)
-    /etc/init.d/nc-core enable
-    /etc/init.d/nc-core restart
+    "$INITD/nc-core" enable
+    "$INITD/nc-core" restart
+    nc_fw_open 8090
 
     touch "$BASE/.installed"
     sync
-    /etc/init.d/nc-firstrun disable 2>/dev/null
-    ip=$(uci -q get network.lan.ipaddr); [ -n "$ip" ] || ip=192.168.8.1
+    "$INITD/nc-firstrun" disable 2>/dev/null
+    if [ "$NC_OS" = linux ]; then
+        ip=$(hostname -I 2>/dev/null | awk '{print $1}'); [ -n "$ip" ] || ip="<IP-dieses-Rechners>"
+    else
+        ip=$(uci -q get network.lan.ipaddr); [ -n "$ip" ] || ip=192.168.8.1
+    fi
     log "FERTIG. Statusseite: http://$ip:8090/"
 
     # 7) Netzwerk zuletzt umstellen (Verbindung kann dabei kurz abreissen)
-    if [ "${NC_SKIP_NETWORK:-0}" != "1" ] && [ ! -f "$BASE/.net_done" ]; then
+    if [ "$NC_OS" = openwrt ] && [ "${NC_SKIP_NETWORK:-0}" != "1" ] && [ ! -f "$BASE/.net_done" ]; then
         touch "$BASE/.net_done"
         log "Stelle Netzwerk auf Bridge-Modus um (LAN+WAN = Netzwerkteilnehmer, kein Routing) ..."
         /bin/sh "$BASE/bin/nc-network.sh" bridge
@@ -2662,6 +2800,22 @@ chmod +x "$BASE"/bin/*.sh
 # ---------------------------------------------------------------------------
 # Autostart der Statusseite (auch im Update-Modus erneuert)
 # ---------------------------------------------------------------------------
+if [ "$NC_OS" = linux ]; then
+    . "$BASE/bin/nc-lib.sh"
+    # Selbstheilung (einmal pro Systemstart): ist nc-core.py abgeschnitten/leer, aus der Skriptkopie neu erzeugen
+    cat > "$BASE/bin/nc-core-prestart.sh" <<NC_PRE_EOF
+#!/bin/sh
+if ! grep -q '^if __name__' $BASE/bin/nc-core.py 2>/dev/null && [ -f $BASE/netzwerk-core-install.sh ] && [ ! -f /tmp/nc-heal-tried ]; then
+    touch /tmp/nc-heal-tried
+    NC_HEAL=1 NC_SELF_UPDATE=1 NC_SKIP_NETWORK=1 /bin/sh $BASE/netzwerk-core-install.sh >> $BASE/heal.log 2>&1
+fi
+exit 0
+NC_PRE_EOF
+    chmod +x "$BASE/bin/nc-core-prestart.sh"
+    nc_unit_write nc-core "Netzwerk-Core Statusseite" "/usr/bin/python3 $BASE/bin/nc-core.py" "Environment=NC_PORT=8090 NC_BASE=$BASE NC_INITD=$INITD
+ExecStartPre=/bin/sh $BASE/bin/nc-core-prestart.sh
+TimeoutStartSec=600"
+else
 cat > /etc/init.d/nc-core <<CORE_EOF
 #!/bin/sh /etc/rc.common
 START=96
@@ -2685,6 +2839,7 @@ start_service() {
 }
 CORE_EOF
 chmod +x /etc/init.d/nc-core
+fi
 sync
 
 
@@ -2709,7 +2864,7 @@ if [ "$SELF_UPDATE" = "1" ]; then
         if grep -q 'PYTHONPATH=' "$rs"; then
             sed -i "s#PYTHONPATH=\"\([^\"]*\)\"#PYTHONPATH=\"\1:$BASE/pyshims\"#" "$rs"
             rid=$(basename "$rs" .sh)
-            netstat -lnt 2>/dev/null | grep -q ":$(app_field "$rid" 4) " || { log "Starte $rid neu (Python-Ersatzmodule)"; /etc/init.d/nc-$rid restart >/dev/null 2>&1; }
+            nc_listen | grep -q ":$(app_field "$rid" 4) " || { log "Starte $rid neu (Python-Ersatzmodule)"; "$INITD/nc-$rid" restart >/dev/null 2>&1; }
         fi
     done
     # Anwendungen mit Port in der Konfigurationsdatei: Port setzen (8080 kollidiert mit der Router-Oberflaeche)
@@ -2718,10 +2873,10 @@ if [ "$SELF_UPDATE" = "1" ]; then
         wd=$(cat "$BASE/apps/$pid_/.nc_workdir" 2>/dev/null); [ -n "$wd" ] || wd="$BASE/apps/$pid_"
         if [ "$(set_app_port "$pid_" "$wd" "$(app_field "$pid_" 4)")" = "changed" ]; then
             log "$pid_: Port auf $(app_field "$pid_" 4) umgestellt"
-            /etc/init.d/nc-$pid_ restart >/dev/null 2>&1
+            "$INITD/nc-$pid_" restart >/dev/null 2>&1
         fi
     done
-    /etc/init.d/nc-core enable 2>/dev/null
+    "$INITD/nc-core" enable 2>/dev/null
     sync
     exit 0
 fi
@@ -2729,6 +2884,27 @@ fi
 # ---------------------------------------------------------------------------
 # Selbstinstallation beim Start, solange nicht abgeschlossen
 # ---------------------------------------------------------------------------
+if [ "$NC_OS" = linux ]; then
+    . "$BASE/bin/nc-lib.sh"
+    cat > /etc/systemd/system/nc-firstrun.service <<'NC_FIRSTU_EOF'
+[Unit]
+Description=Netzwerk-Core Erstinstallation fortsetzen
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/root/Netzwerk-Core/.installed
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /root/Netzwerk-Core/bin/nc-install.sh
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target
+NC_FIRSTU_EOF
+    nc_wrapper nc-firstrun
+    systemctl daemon-reload >/dev/null 2>&1
+    systemctl enable nc-firstrun.service >/dev/null 2>&1
+else
 cat > /etc/init.d/nc-firstrun <<'NC_FIRST_EOF'
 #!/bin/sh /etc/rc.common
 START=99
@@ -2738,6 +2914,7 @@ start() {
 NC_FIRST_EOF
 chmod +x /etc/init.d/nc-firstrun
 /etc/init.d/nc-firstrun enable
+fi
 
 echo "Starte Installation (Log: $BASE/install.log) ..."
 exec /bin/sh "$BASE/bin/nc-install.sh"
