@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v2.0.1 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
+#  Netzwerk-Core Installer v2.0.2 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
 #  Ubuntu/Debian (als root):    sudo sh netzwerk-core-install.sh
@@ -543,6 +543,9 @@ adopt_app() {   # id  -> 0 = uebernommen
     id="$1"; appdir="$BASE/apps/$id"
     [ "$NC_OS" = openwrt ] || return 1     # Uebernahme alter Dienste nur auf dem Brume
     [ -f "$appdir/.nc_ok" ] && return 1
+    # verschobene Dienste (Weiterleitung aktiv) nie als "vorhandenen Dienst" uebernehmen
+    [ -f "$BASE/moved/$id.json" ] && return 1
+    [ -e "$INITD/nc-fwd-$id" ] && return 1
     if [ -e "$appdir" ] && [ ! -L "$appdir" ] && [ -n "$(ls -A "$appdir" 2>/dev/null)" ]; then return 1; fi
     [ -f "$BASE/bin/nc-adopt.py" ] || return 1
     res=$(python3 "$BASE/bin/nc-adopt.py" "$id" "$(app_field "$id" 3)" "$(app_field "$id" 5)" \
@@ -1343,7 +1346,7 @@ cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 import base64, hashlib, hmac, json, os, platform, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "2.0.1"
+NC_VERSION = "2.0.2"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"
@@ -1547,6 +1550,13 @@ def app_status(a):
                 moved = json.load(open(mf, encoding="utf-8"))
             except (OSError, ValueError):
                 moved = None
+    if moved is None and not installed:
+        # Weiterleitung laeuft, aber der Merkzettel fehlt (z. B. nach einer Uebernahme): aus dem Weiterleitungsdienst herstellen
+        fw = read(os.path.join(BASE, "run", "fwd-" + a["id"] + ".sh"), 2000)
+        if fw and os.path.exists(os.path.join(INITD, "nc-fwd-" + a["id"])):
+            m = re.search(r"nc-fwd\.py\s+(\d+):([^:\s]+):(\d+)", fw)
+            if m:
+                moved = dict(name=m.group(2), host=m.group(2), port=int(m.group(3)), forward=True, ts="")
     received = None
     rf = os.path.join(RECV_DIR, a["id"] + ".json")
     if os.path.exists(rf):
@@ -1832,7 +1842,7 @@ details.off .grp{margin-top:18px}
 .desc{margin:0;color:var(--mut);font-size:13px;flex:1}
 .meta{font-size:12px;color:var(--mut)}
 .badge{display:inline-block;background:var(--warn);color:#111;border-radius:6px;padding:1px 7px;font-size:11px;font-weight:600}
-.row{display:flex;gap:8px;margin-top:4px}
+.row{display:flex;gap:8px;margin-top:4px;flex-wrap:wrap}.row>*{min-width:0}.tile.fwd .row>*{flex:1 1 auto;text-align:center}
 a.btn,button{font:inherit;border:0;border-radius:8px;padding:8px 12px;cursor:pointer;text-decoration:none;text-align:center;color:#fff;background:var(--acc)}
 a.btn{flex:1}
 button.sec{background:#2f3a4a}
@@ -1904,11 +1914,14 @@ const GEN={
  overwatch:['#dc2626','<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12l6-6"/><circle cx="12" cy="12" r="1"/>'],
  outfit:['#c026d3','<path d="M8 3L3 7l3 3 2-1.5V21h8V8.5L18 10l3-3-5-4a4 4 0 0 1-8 0z"/>'],
  chat:['#0ea5e9','<path d="M4 5h16v11H10l-4 4v-4H4z"/>']};
+const ICONS={};let lastTxt='';
 function logo(a){
   const w=el('span','lw');let l;
   if(a.icon){
-    l=el('span','logo own');const i=document.createElement('img');i.alt='';i.loading='lazy';
-    i.src='/api/icon?id='+encodeURIComponent(a.id)+'&v='+encodeURIComponent(a.icon);
+    l=el('span','logo own');const i=document.createElement('img');i.alt='';
+    const url='/api/icon?id='+encodeURIComponent(a.id)+'&v='+encodeURIComponent(a.icon);
+    i.src=ICONS[url]||url;
+    if(!ICONS[url]&&!ICONS['~'+url]){ICONS['~'+url]=1;fetch(url).then(r=>r.blob()).then(b=>{const f=new FileReader();f.onload=()=>{ICONS[url]=f.result;};f.readAsDataURL(b);}).catch(()=>{});}
     i.onerror=()=>{const g=genLogo(a.id);l.replaceWith(g);};
     l.append(i);
   }else l=genLogo(a.id);
@@ -2234,8 +2247,10 @@ function renderNet(n){
 }
 async function load(){
   try{
-    const d=await (await fetch('/api/status')).json();
-    $('#err').textContent='';render(d);
+    const txt=await (await fetch('/api/status')).text();
+    const d=JSON.parse(txt);
+    $('#err').textContent='';
+    if(txt!==lastTxt){lastTxt=txt;render(d);}
     if(d.running||!$('#log').hidden)loadLog();
   }catch(e){$('#err').textContent='Keine Verbindung zum Netzwerk-Core';}
 }
