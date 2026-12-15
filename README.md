@@ -84,6 +84,8 @@ Am Ende stellt das Skript den Router auf **Netzwerkteilnehmer ohne Routing** um:
 
 - **Es wird nichts mehr automatisch installiert.** Die Erstinstallation richtet nur Basis, Mosquitto und die Statusseite ein; bereits vorhandene Dienste auf dem OpenWrt-Router werden wie bisher übernommen. Wer das alte Verhalten möchte: `NC_INSTALL_APPS="bosch energie sentinel" sh netzwerk-core-install.sh` installiert die genannten Dienste gleich mit (IDs siehe `apps.conf`).
 - **Nicht installierte Dienste** stehen in einem eingeklappten Bereich *Nicht installierte Dienste (N)* am Ende der Seite; dort mit *Installieren* einrichten. Oben stehen nur die installierten Dienste. *Alle aktualisieren* und Skript-Updates betreffen ausschließlich installierte Dienste.
+![Nicht installierte Dienste, aufgeklappt](docs/nicht-installiert.png)
+
 - **Stoppen / Starten:** Im Einstellungsfenster (⚙) hält *Stoppen* den Dienst an und schaltet den Autostart aus; die Kachel zeigt „gestoppt“. Gestoppte Dienste bleiben auch nach Updates und Neustarts des Rechners gestoppt, bis *Starten* gedrückt wird.
 - **Logos:** Bringt ein Dienst ein eigenes Logo mit (`icon.svg`, `icon.png`, `favicon.ico` oder ein `<link rel="icon">` in der Startseite), ersetzt es automatisch das erzeugte Platzhalter-Logo – ohne Zutun, spätestens nach einem Update des Dienstes.
 - **Rechner herunterfahren / neu starten:** Buttons *⏻ Rechner* oben rechts. Nur nutzbar, wenn ein Passwort gesetzt ist, und mit Rückfrage.
@@ -91,6 +93,8 @@ Am Ende stellt das Skript den Router auf **Netzwerkteilnehmer ohne Routing** um:
 ## Dienste auf ein anderes System verschieben (ab 2.0.0)
 
 Läuft der Netzwerk-Core auf mehreren Systemen (ARM und Intel gemischt, OpenWrt oder Ubuntu, jeweils ab 2.0.0), lässt sich ein Dienst von einem auf ein anderes verschieben.
+
+![Gekoppelte Systeme](docs/systeme.png)
 
 1. **Koppeln:** Auf beiden Systemen ein Passwort setzen. Button *🔗 Systeme*: Dort steht der Kopplungscode des Systems. Auf dem anderen System IP, Port (Standard 8090) und diesen Code eintragen und *Koppeln* drücken; die Kopplung gilt danach in beide Richtungen. Der Code ist nur mit Passwort sichtbar.
 2. **Verschieben:** Im Einstellungsfenster des Dienstes den Abschnitt *Auf anderes System verschieben* öffnen, Zielsystem wählen und bestätigen. Ablauf: Zielsystem prüfen → Dienst hier anhalten → Einstellungen und Daten (inkl. Bilder/Videos) packen → übertragen → auf dem Ziel aus GitHub installieren (passend zu ARM/Intel) und Daten einspielen → Dienst hier deinstallieren. Schlägt etwas vor der Übergabe fehl, startet der Dienst auf dem Ursprungssystem wieder. Auf dem Ursprungssystem bleibt ein Hinweis mit Link zum neuen Ort (*Eintrag entfernen* löscht ihn).

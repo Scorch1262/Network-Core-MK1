@@ -1831,7 +1831,7 @@ button.del{background:#3a2326;color:#fca5a5}
 a.btn.off{opacity:.45;pointer-events:none}
 .row2{display:flex;gap:8px}.row2 button{flex:1;font-size:13px;padding:6px 10px}
 #modal{position:fixed;inset:0;background:rgba(0,0,0,.65);display:flex;align-items:flex-start;justify-content:center;padding:24px 12px;overflow:auto;z-index:9}
-#modal[hidden]{display:none}
+#modal[hidden],#mv[hidden],#net[hidden]{display:none}
 .box{background:var(--card);border:1px solid var(--line);border-radius:14px;max-width:720px;width:100%;padding:20px}
 .box h2{margin:0 0 12px;font-size:20px}
 .box h4{margin:18px 0 8px;font-size:14px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
