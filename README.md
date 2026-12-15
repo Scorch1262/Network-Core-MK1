@@ -1,13 +1,13 @@
 # Network-Core-MK1
 
-Ein-Klick-Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)**: Das Skript installiert alle Programme, richtet den Autostart ein und stellt die Statusseite **„Netzwerk-Core“** bereit – mit Kacheln, Statusanzeige, Versionsnummer und Update-Buttons.
+Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.0.0**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
 
 ![Oberfläche des Netzwerk-Core](docs/oberflaeche.png)
 
 ## Was wird installiert?
 
 - `nano`, `mosquitto` (MQTT-Broker, Port 1883)
-- 21 Anwendungen aus GitHub, jeweils mit Autostart (procd)
+- bis zu 22 Anwendungen aus GitHub (Katalog), jeweils mit Autostart – **nur die, die du installierst** (siehe unten)
 - die Statusseite **Netzwerk-Core** auf Port **8090**
 
 | Anwendung | Port |
@@ -25,6 +25,7 @@ Ein-Klick-Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)**: Das S
 | HmIP-MQTT-Bridge | 8099 |
 | Bosch-WP-Dashboard | 8084 |
 | Energie-Dashboard | 8100 |
+| Sentinel MK2 (Bewegungserkennung, braucht numpy und ffmpeg; Port 8101, weil 8098 die Matter-Bridge nutzt) | 8101 |
 | MQTT Kachel-Dashboard | 8085 |
 | Klingelbildschirm (MK3) | 8081 / 8082 (Anzeigen), 8083 (Einrichtung, Button *Öffnen*) |
 | Rohrleitungsplan | 8087 |
@@ -79,10 +80,34 @@ Am Ende stellt das Skript den Router auf **Netzwerkteilnehmer ohne Routing** um:
 - Umstellung überspringen: `NC_SKIP_NETWORK=1 sh netzwerk-core-install.sh`
 - Originalzustand wiederherstellen: `sh /root/Netzwerk-Core/bin/nc-network.sh restore`
 
+## Dienste auswählen (ab 2.0.0)
+
+- **Es wird nichts mehr automatisch installiert.** Die Erstinstallation richtet nur Basis, Mosquitto und die Statusseite ein; bereits vorhandene Dienste auf dem OpenWrt-Router werden wie bisher übernommen. Wer das alte Verhalten möchte: `NC_INSTALL_APPS="bosch energie sentinel" sh netzwerk-core-install.sh` installiert die genannten Dienste gleich mit (IDs siehe `apps.conf`).
+- **Nicht installierte Dienste** stehen in einem eingeklappten Bereich *Nicht installierte Dienste (N)* am Ende der Seite; dort mit *Installieren* einrichten. Oben stehen nur die installierten Dienste. *Alle aktualisieren* und Skript-Updates betreffen ausschließlich installierte Dienste.
+- **Stoppen / Starten:** Im Einstellungsfenster (⚙) hält *Stoppen* den Dienst an und schaltet den Autostart aus; die Kachel zeigt „gestoppt“. Gestoppte Dienste bleiben auch nach Updates und Neustarts des Rechners gestoppt, bis *Starten* gedrückt wird.
+- **Logos:** Bringt ein Dienst ein eigenes Logo mit (`icon.svg`, `icon.png`, `favicon.ico` oder ein `<link rel="icon">` in der Startseite), ersetzt es automatisch das erzeugte Platzhalter-Logo – ohne Zutun, spätestens nach einem Update des Dienstes.
+- **Rechner herunterfahren / neu starten:** Buttons *⏻ Rechner* oben rechts. Nur nutzbar, wenn ein Passwort gesetzt ist, und mit Rückfrage.
+
+## Dienste auf ein anderes System verschieben (ab 2.0.0)
+
+Läuft der Netzwerk-Core auf mehreren Systemen (ARM und Intel gemischt, OpenWrt oder Ubuntu, jeweils ab 2.0.0), lässt sich ein Dienst von einem auf ein anderes verschieben.
+
+1. **Koppeln:** Auf beiden Systemen ein Passwort setzen. Button *🔗 Systeme*: Dort steht der Kopplungscode des Systems. Auf dem anderen System IP, Port (Standard 8090) und diesen Code eintragen und *Koppeln* drücken; die Kopplung gilt danach in beide Richtungen. Der Code ist nur mit Passwort sichtbar.
+2. **Verschieben:** Im Einstellungsfenster des Dienstes den Abschnitt *Auf anderes System verschieben* öffnen, Zielsystem wählen und bestätigen. Ablauf: Zielsystem prüfen → Dienst hier anhalten → Einstellungen und Daten (inkl. Bilder/Videos) packen → übertragen → auf dem Ziel aus GitHub installieren (passend zu ARM/Intel) und Daten einspielen → Dienst hier deinstallieren. Schlägt etwas vor der Übergabe fehl, startet der Dienst auf dem Ursprungssystem wieder. Auf dem Ursprungssystem bleibt ein Hinweis mit Link zum neuen Ort (*Eintrag entfernen* löscht ihn).
+3. **Alte Adresse behalten (optional):** *Bisherige Adresse beibehalten* richtet auf dem Ursprungssystem eine TCP-Weiterleitung auf denselben Port(s) ein (beim Klingelbildschirm 8081–8083). Bookmarks und Verweise auf die alte IP funktionieren weiter; Dienst `nc-fwd-<id>`.
+
+Wichtig:
+- Die Übertragung läuft unverschlüsselt im lokalen Netz (HTTP), abgesichert durch den Kopplungscode. Nur in vertrauenswürdigen Netzen verwenden.
+- Das Ziel installiert den **aktuellen GitHub-Stand** des Dienstes; Einstellungen und Daten stammen vom Ursprung.
+- „Aktuelle Werte“, die nur im MQTT-Broker liegen (retained Messages), gehören dem Broker und werden nicht mitgenommen; der Dienst veröffentlicht sie nach dem Start neu. Steht in einer Dienst-Einstellung `localhost` als Broker, zeigt sie auf dem Ziel auf dessen eigenen Broker.
+- Belegt der Port auf dem Ziel schon ein anderer Dienst, wird er dort automatisch geändert.
+- Sehr große Datenmengen (über 600 MB) werden ohne Medienordner übertragen.
+- Sentinel hat eine eigene Update-Funktion; danach kann am Netzwerk-Core ein veraltetes Update-Badge stehen.
+
 ## Updates
 
 - **Anwendungen:** Button *Update* im Einstellungsfenster der Kachel (⚙) bzw. *Alle aktualisieren* oben. Die Apps werden aus ihren GitHub-Repos neu geladen, Einstellungen und Daten bleiben erhalten. Das Badge *Update verfügbar* erscheint, sobald ein neuer Stand im Repo liegt.
-- **Dieses Skript:** Button *Skript aktualisieren* lädt die neueste `netzwerk-core-install.sh` aus diesem Repo und führt sie im Update-Modus aus. Erneuert werden Hilfsskripte, Statusseite und App-Liste (eigene Einträge in `apps.conf` bleiben erhalten); neue Apps werden nachinstalliert. Netzwerk, Mosquitto und App-Daten bleiben unberührt. Bei einem Fehler erfolgt ein automatischer Rollback (Sicherung unter `/root/Netzwerk-Core/backup-core/`). Das Badge *Skript-Update … verfügbar* erscheint, wenn die Versionsnummer `NC_VERSION` auf GitHub höher ist.
+- **Dieses Skript:** Button *Skript aktualisieren* lädt die neueste `netzwerk-core-install.sh` aus diesem Repo und führt sie im Update-Modus aus. Erneuert werden Hilfsskripte, Statusseite und App-Liste (eigene Einträge in `apps.conf` bleiben erhalten); neue Apps erscheinen im Bereich *Nicht installierte Dienste*. Netzwerk, Mosquitto und App-Daten bleiben unberührt. Bei einem Fehler erfolgt ein automatischer Rollback (Sicherung unter `/root/Netzwerk-Core/backup-core/`). Das Badge *Skript-Update … verfügbar* erscheint, wenn die Versionsnummer `NC_VERSION` auf GitHub höher ist.
 
 > Die Versionen vor 1.4.0 kennen den Update-Modus noch nicht: Einmalig die neue Version manuell ausführen, danach geht es per Button.
 

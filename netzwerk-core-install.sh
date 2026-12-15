@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v1.10.0 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
+#  Netzwerk-Core Installer v2.0.0 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
 #  Ubuntu/Debian (als root):    sudo sh netzwerk-core-install.sh
@@ -35,7 +35,7 @@ else
     command -v systemctl >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1 \
         || { echo "FEHLER: benoetigt OpenWrt oder ein Linux mit systemd und apt (Ubuntu/Debian)."; exit 1; }
 fi
-mkdir -p "$BASE/bin" "$BASE/apps" "$BASE/run"
+mkdir -p "$BASE/bin" "$BASE/apps" "$BASE/run" "$BASE/stopped"
 if [ "$NC_OS" = linux ]; then mkdir -p "$INITD"; fi
 
 # Kopie dieses Skripts behalten (Selbstheilung der Statusseite nach Stromausfall/Neustart)
@@ -76,6 +76,7 @@ energie|Energie-Dashboard|Energie-Dashboard-MK2|8100|app.py|||Energie: Waermepum
 sysmon|System-Monitor MQTT|System-Monitor-MQTT-MK1|8096|main.py|||Systemwerte (CPU, RAM, Temperaturen, Lueftung) des Routers per MQTT senden|--service
 kachel|MQTT Kachel-Dashboard|MQTT-Kachel-Dashboard-MK1|8085|app.py|||MQTT-Topics als Kacheln mit Symbolen und Schwellwerten|
 klingel|Klingelbildschirm|MQTT-Klingelbildschirm-MK3|8081|@install.sh|||Klingel-Dashboard mit Kamerabild und Tueroeffner (Einrichtung: Port 8083)|
+sentinel|Sentinel MK2|Sentinel-MK2|8101|app.py|||Bewegungserkennung und Videoaufnahme fuer RTSP-Kameras (braucht numpy und ffmpeg)|--port 8101 --host 0.0.0.0
 chat|Netzwerk-Chat|Netzwerk-Chat-MK1|8092|netzwerk_chat.py|||Chat fuer alle Teilnehmer im Netzwerk|--port 8092 --host 0.0.0.0
 homekit|HomeKit2MQTT|hobbyquaker/homekit2mqtt|51888|index.js|||HomeKit-Bridge fuer MQTT (Login: homekit + Pincode, siehe data/homekit/pincode)|-u mqtt://127.0.0.1 -s /root/Netzwerk-Core/data/homekit -m /root/Netzwerk-Core/data/homekit/map.json -p 51826 -w 51888 -b Netzwerk-Core -c $(cat /root/Netzwerk-Core/data/homekit/pincode) -a $(cat /root/Netzwerk-Core/data/homekit/username)
 NC_APPS_EOF
@@ -224,6 +225,32 @@ unmark_removed() {
     grep -vx "$1" "$BASE/removed.list" > "$BASE/removed.list.t"; mv -f "$BASE/removed.list.t" "$BASE/removed.list"
 }
 active_ids() { for _i in $(app_ids); do is_removed "$_i" || echo "$_i"; done; }
+installed_ids() { for _i in $(app_ids); do [ -f "$BASE/apps/$_i/.nc_ok" ] && echo "$_i"; done; }
+
+# Gestoppte Dienste (ueber die Statusseite angehalten): bleiben auch nach Update und Neustart aus
+is_stopped() { [ -f "$BASE/stopped/$1" ]; }
+
+# Systempakete, die eine Anwendung zusaetzlich zu den Python-Paketen braucht
+sys_pkgs() {   # id
+    case "$1" in
+        sentinel) if [ "$NC_OS" = openwrt ]; then want="python3-numpy python3-sqlite3 ffmpeg ffprobe"; else want="python3-numpy ffmpeg"; fi ;;
+        *) return 0 ;;
+    esac
+    miss=""
+    for _p in $want; do
+        if [ "$NC_OS" = openwrt ]; then opkg list-installed 2>/dev/null | grep -q "^$_p " || miss="$miss $_p"
+        else dpkg -s "$_p" >/dev/null 2>&1 || miss="$miss $_p"; fi
+    done
+    [ -n "$miss" ] || return 0
+    log "Installiere Systempakete:$miss"
+    if [ "$NC_OS" = openwrt ]; then
+        opkg update >/dev/null 2>&1
+        for _p in $miss; do opkg install "$_p" >/dev/null 2>&1 || log "  WARNUNG: $_p nicht installierbar"; done
+    else
+        apt-get install -y --no-install-recommends $miss >/dev/null 2>&1 || log "  WARNUNG: nicht alle Pakete installierbar ($miss)"
+    fi
+    return 0
+}
 
 # Port in einer config.json ("server.port") setzen; gibt "changed" aus, wenn etwas geaendert wurde
 set_json_port() {   # datei port
@@ -420,6 +447,7 @@ python_deps() {
         grep -q -E '^[[:space:]]*(import|from)[[:space:]]+paho' "$workdir"/*.py 2>/dev/null && echo paho-mqtt >> "$tmp/req.txt"
     fi
     [ "$id" = "sysmon" ] && : > "$tmp/req.txt"    # requirements.txt gilt nur fuer Windows; unter Linux reicht python3
+    [ "$id" = "sentinel" ] && python3 -c "import numpy" 2>/dev/null && : > "$tmp/req.txt"   # numpy kommt vom System
     if ! grep -q '[^[:space:]]' "$tmp/req.txt"; then
         mkdir -p "$appdir/.pylibs"     # nur Standardbibliothek noetig
         echo none > "$appdir/.nc_req"
@@ -595,6 +623,8 @@ deploy_app() {   # id
     appdir="$BASE/apps/$id"
     if [ ! -f "$appdir/.nc_ok" ] && adopt_app "$id"; then return 0; fi
     log "=== $name ($repo) ==="
+    # eine Weiterleitung, die nach einem Verschieben auf diesen Port zeigt, wird bei der Installation entfernt
+    [ -e "$INITD/nc-fwd-$id" ] && sh "$BASE/bin/nc-forward.sh" del "$id"
 
     tmp=$(mktemp -d /tmp/nc.XXXXXX)
     sha=$(remote_sha "$repo")
@@ -706,6 +736,7 @@ deploy_app() {   # id
     log "Startdatei: $entry"
 
     # Abhaengigkeiten (Python oder Node.js, je nach Startdatei)
+    sys_pkgs "$id"
     case "$entry" in
         *.js) node_deps ;;
         *)    python_deps ;;
@@ -748,14 +779,22 @@ start_service() {
 INIT_EOF
     chmod +x "/etc/init.d/nc-$id"
     fi
-    "$INITD/nc-$id" enable
-    "$INITD/nc-$id" restart
-    nc_fw_open "$port"
+    if is_stopped "$id"; then
+        "$INITD/nc-$id" stop >/dev/null 2>&1; "$INITD/nc-$id" disable >/dev/null 2>&1
+    else
+        "$INITD/nc-$id" enable
+        "$INITD/nc-$id" restart
+        nc_fw_open "$port"
+    fi
 
     echo "$sha" > "$appdir/.nc_sha"
     touch "$appdir/.nc_ok"
     rm -rf "$tmp"
 
+    if is_stopped "$id"; then
+        log "$name ist gestoppt und bleibt gestoppt (Starten ueber die Statusseite)"
+        return 0
+    fi
     sleep 5
     if nc_listen | grep -q ":$port "; then
         log "OK: $name laeuft auf Port $port"
@@ -776,14 +815,135 @@ cat > "$BASE/bin/nc-update.sh" <<'NC_UPDATE_EOF'
 target="$1"
 log "Update gestartet: ${target:-all}"
 if [ -z "$target" ] || [ "$target" = "all" ]; then
-    for id in $(active_ids); do deploy_app "$id"; done
+    # nur bereits installierte Dienste aktualisieren (neue Dienste werden nur auf Wunsch installiert)
+    for id in $(installed_ids); do deploy_app "$id"; done
 else
     unmark_removed "$target"
+    [ -f "$BASE/apps/$target/.nc_ok" ] || rm -f "$BASE/stopped/$target"    # Neuinstallation startet immer
     deploy_app "$target"
 fi
 sync
 log "Update beendet."
 NC_UPDATE_EOF
+
+# ---------------------------------------------------------------------------
+# TCP-Weiterleitung: nach dem Verschieben eines Dienstes auf ein anderes System bleibt die
+# bisherige Adresse (IP + Port) nutzbar - dieses System reicht die Verbindungen weiter
+# ---------------------------------------------------------------------------
+cat > "$BASE/bin/nc-fwd.py" <<'NC_FWD_EOF'
+#!/usr/bin/env python3
+# TCP-Weiterleitung: nc-fwd.py LAUSCHPORT:ZIELHOST:ZIELPORT [...]
+import socket, sys, threading
+
+
+def pump(a, b):
+    try:
+        while True:
+            d = a.recv(65536)
+            if not d:
+                break
+            b.sendall(d)
+    except OSError:
+        pass
+    finally:
+        for s in (a, b):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+def handle(c, host, port):
+    try:
+        u = socket.create_connection((host, port), 8)
+        u.settimeout(None)
+        c.settimeout(None)
+    except OSError:
+        c.close()
+        return
+    t = threading.Thread(target=pump, args=(u, c), daemon=True)
+    t.start()
+    pump(c, u)
+    t.join(5)
+    c.close()
+    u.close()
+
+
+def listen(lp, host, port):
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("0.0.0.0", lp))
+    srv.listen(64)
+    while True:
+        c, _ = srv.accept()
+        threading.Thread(target=handle, args=(c, host, port), daemon=True).start()
+
+
+if __name__ == "__main__":
+    for spec in sys.argv[1:]:
+        lp, host, port = spec.split(":")
+        threading.Thread(target=listen, args=(int(lp), host, int(port)), daemon=True).start()
+    threading.Event().wait()
+NC_FWD_EOF
+
+cat > "$BASE/bin/nc-forward.sh" <<'NC_FORWARD_EOF'
+#!/bin/sh
+# nc-forward.sh add <id> <zielhost> <lauschport:zielport> [...]   |   nc-forward.sh del <id>
+. /root/Netzwerk-Core/bin/nc-lib.sh
+act="$1"; id="$2"; svc="nc-fwd-$id"
+case "$act" in
+    add)
+        host="$3"; shift 3
+        args=""
+        for p in "$@"; do args="$args ${p%%:*}:$host:${p#*:}"; done
+        cat > "$BASE/run/fwd-$id.sh" <<FWD_EOF
+#!/bin/sh
+exec /usr/bin/python3 -u $BASE/bin/nc-fwd.py$args
+FWD_EOF
+        chmod +x "$BASE/run/fwd-$id.sh"
+        if [ "$NC_OS" = linux ]; then
+            nc_unit_write "$svc" "Netzwerk-Core: Weiterleitung $id" "/bin/sh $BASE/run/fwd-$id.sh" "TimeoutStopSec=10"
+        else
+            cat > "/etc/init.d/$svc" <<INIT_EOF
+#!/bin/sh /etc/rc.common
+START=96
+STOP=10
+USE_PROCD=1
+start_service() {
+    procd_open_instance
+    procd_set_param command /bin/sh "$BASE/run/fwd-$id.sh"
+    procd_set_param respawn 3600 5 0
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_close_instance
+}
+INIT_EOF
+            chmod +x "/etc/init.d/$svc"
+        fi
+        "$INITD/$svc" enable
+        "$INITD/$svc" restart
+        for p in "$@"; do nc_fw_open "${p%%:*}"; done
+        log "Weiterleitung fuer $id eingerichtet ($args )"
+        ;;
+    del)
+        if [ -e "$INITD/$svc" ]; then
+            "$INITD/$svc" stop >/dev/null 2>&1; "$INITD/$svc" disable >/dev/null 2>&1
+            if [ "$NC_OS" = linux ]; then nc_unit_rm "$svc"; else rm -f "/etc/init.d/$svc"; fi
+            log "Weiterleitung fuer $id entfernt"
+        fi
+        rm -f "$BASE/run/fwd-$id.sh"
+        ;;
+esac
+NC_FORWARD_EOF
+
+cat > "$BASE/bin/nc-fixport.sh" <<'NC_FIXPORT_EOF'
+#!/bin/sh
+# nc-fixport.sh <id>: Port in der Konfigurationsdatei auf den hier eingestellten Wert setzen (gibt "changed" aus)
+. /root/Netzwerk-Core/bin/nc-lib.sh
+id="$1"
+wd=$(cat "$BASE/apps/$id/.nc_workdir" 2>/dev/null); [ -n "$wd" ] || wd="$BASE/apps/$id"
+set_app_port "$id" "$wd" "$(app_field "$id" 4)"
+NC_FIXPORT_EOF
 
 # ---------------------------------------------------------------------------
 # Dienst deinstallieren (wird von der Statusseite aufgerufen)
@@ -811,7 +971,7 @@ for pid in $(nc_ps | grep -F "$appdir/" | grep -v grep | awk '{print $1}'); do
     [ "$pid" = "$$" ] || kill "$pid" 2>/dev/null
 done
 
-rm -f "$BASE/run/$id.sh" "$appdir/.nc_ok" "$appdir/.nc_sha" "$appdir/.nc_workdir"
+rm -f "$BASE/run/$id.sh" "$appdir/.nc_ok" "$appdir/.nc_sha" "$appdir/.nc_workdir" "$BASE/stopped/$id"
 if [ -L "$appdir" ] || [ -e "$BASE/adopted/$id.dir" ]; then
     # uebernommene Installation: bisherige Dienste stoppen, Verknuepfung loesen, Original-Ordner bleibt
     if [ -s "$BASE/adopted/$id.svc" ]; then
@@ -1180,10 +1340,10 @@ NC_SELFUPDATE_EOF
 cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 #!/usr/bin/env python3
 """Netzwerk-Core - Statusseite mit Kacheln und Update-Button."""
-import base64, hashlib, hmac, json, os, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, hmac, json, os, platform, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "1.10.0"
+NC_VERSION = "2.0.0"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"
@@ -1199,6 +1359,9 @@ REMOTE_CORE = {"version": ""}
 REMOTE = {}
 _lock = threading.Lock()
 _proc = None
+_moving = False          # ein Dienst wird gerade auf ein anderes System verschoben
+STOP_DIR = os.path.join(BASE, "stopped")
+MOVED_DIR = os.path.join(BASE, "moved")
 
 
 def read(path, limit=400000):
@@ -1288,11 +1451,49 @@ ICON_DIRS = ("", "static", "assets", "web", "public", "img", "images", "static/i
              "static/icons", "icons", "resources", "app/static")
 ICON_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon"}
 _icon_cache = {}
+ICON_HTML = ("index.html", "static/index.html", "templates/index.html", "templates/base.html", "web/index.html",
+             "public/index.html", "app/static/index.html")
+LINK_RE = re.compile(r"<link\b[^>]*>", re.I)
+
+
+def html_icon(base):
+    """Logo, das die Webseite des Dienstes selbst als Symbol angibt (<link rel="icon" href=...>)."""
+    rb = os.path.realpath(base)
+    for h in ICON_HTML:
+        txt = read(os.path.join(base, h), 200000)
+        if not txt:
+            continue
+        for tag in LINK_RE.findall(txt):
+            if not re.search(r"rel=[\"'][^\"']*icon", tag, re.I):
+                continue
+            m = re.search(r"href=[\"']([^\"'#?]+)", tag, re.I)
+            if not m or m.group(1).startswith(("http:", "https:", "data:", "//")):
+                continue
+            href = m.group(1).lstrip("/")
+            for cand in (os.path.join(base, href), os.path.join(base, os.path.dirname(h), href),
+                         os.path.join(base, "static", href[7:] if href.startswith("static/") else href)):
+                try:
+                    rc = os.path.realpath(cand)
+                    if (rc.startswith(rb + os.sep) and os.path.splitext(rc)[1].lower() in ICON_TYPES
+                            and os.path.isfile(rc) and 0 < os.path.getsize(rc) <= 400 * 1024):
+                        return rc
+                except OSError:
+                    pass
+    return ""
+
+
+def icon_token(path):
+    """Aendert sich, sobald ein Dienst ein neues/anderes Logo mitbringt (ersetzt dann das erzeugte Symbol)."""
+    try:
+        st = os.stat(path)
+        return "%d-%d" % (st.st_mtime, st.st_size)
+    except OSError:
+        return ""
 
 
 def find_icon(app_id):
     hit = _icon_cache.get(app_id)
-    if hit and time.time() - hit[0] < 120:
+    if hit and time.time() - hit[0] < 20:
         return hit[1]
     found = ""
     ad = os.path.join(APPS_DIR, app_id)
@@ -1317,6 +1518,11 @@ def find_icon(app_id):
                     break
             if found:
                 break
+        if not found:
+            for b in bases:
+                found = html_icon(b)
+                if found:
+                    break
     _icon_cache[app_id] = (time.time(), found)
     return found
 
@@ -1327,11 +1533,26 @@ def app_status(a):
     wd = read(os.path.join(d, ".nc_workdir"), 500) or (os.path.join(d, a["subdir"]) if a["subdir"] else d)
     local = read(os.path.join(d, ".nc_sha"), 60)
     remote = REMOTE.get(a["repo"], "")
+    moved = None
+    mf = os.path.join(MOVED_DIR, a["id"] + ".json")
+    if os.path.exists(mf):
+        if installed:
+            try:
+                os.remove(mf)       # wieder hier installiert: alter Verschiebe-Eintrag ist hinfaellig
+            except OSError:
+                pass
+        else:
+            try:
+                moved = json.load(open(mf, encoding="utf-8"))
+            except (OSError, ValueError):
+                moved = None
     return dict(id=a["id"], name=a["name"], desc=a["desc"], port=a["port"],
                 open_port=OPEN_PORT.get(a["id"], a["port"]), web=True, manage=True, installed=installed,
-                up=port_up(a["port"]),
+                up=port_up(a["port"]) if installed else False,
+                stopped=installed and os.path.exists(os.path.join(STOP_DIR, a["id"])),
+                moved=moved,
                 version=app_version(wd, d) if installed else "",
-                help=(a["id"] == "homekit"), icon=bool(find_icon(a["id"])),
+                help=(a["id"] == "homekit"), icon=icon_token(find_icon(a["id"])),
                 adopted=(read(os.path.join(BASE, "adopted", a["id"] + ".dir"), 400) or "Dienst") if os.path.exists(os.path.join(BASE, "adopted", a["id"] + ".dir")) else "",
                 update=bool(installed and local and remote and local != remote))
 
@@ -1340,7 +1561,8 @@ def all_status():
     apps = [app_status(a) for a in load_apps()]
     apps.append(dict(id="mosquitto", name="Mosquitto Broker",
                      desc="MQTT-Broker dieses Routers", port=1883, web=False,
-                     manage=False, installed=True, up=port_up(1883),
+                     manage=False, installed=True, up=port_up(1883), icon="",
+                     stopped=os.path.exists(os.path.join(STOP_DIR, "mosquitto")), moved=None,
                      version="", update=False))
     return apps
 
@@ -1511,7 +1733,7 @@ _restoring = False
 
 
 def running():
-    return _restoring or (_proc is not None and _proc.poll() is None)
+    return _restoring or _moving or (_proc is not None and _proc.poll() is None)
 
 
 def start_uninstall(target, mode):
@@ -1578,7 +1800,20 @@ main{padding:22px;max-width:1200px;margin:0 auto}
 .logo.own{background:#fff;padding:3px;box-sizing:border-box}
 .logo img{width:100%;height:100%;object-fit:contain}
 #mbox h2{display:flex;align-items:center;gap:12px}
-.dot.up{background:var(--ok)}.dot.down{background:var(--bad)}
+.dot.up{background:var(--ok)}.dot.down{background:var(--bad)}.dot.stop{background:#64748b}
+.badge.gr{background:#475569;color:#fff}
+details.off{margin-top:28px;border-top:1px solid var(--line)}
+details.off>summary{cursor:pointer;padding:12px 0;font-size:13px;font-weight:600;color:var(--mut);text-transform:uppercase;letter-spacing:.06em;list-style:none}
+details.off>summary::before{content:'\25B8  '}
+details.off[open]>summary::before{content:'\25BE  '}
+details.off .grp{margin-top:18px}
+.tile.off{opacity:.85}
+#mv{margin-bottom:14px;padding:12px 14px;border-radius:10px;background:#1c2a3f;border:1px solid #2b4466;display:flex;gap:12px;align-items:center;justify-content:space-between}
+#mv.err{background:#3a2326;border-color:#6b2a30}#mv.ok{background:#16301f;border-color:#245c36}
+.sel,.inp{display:block;width:100%;margin:6px 0;padding:10px;border-radius:8px;border:1px solid var(--line);background:transparent;color:inherit;font:inherit}
+.sel option{background:var(--card)}
+.code{font-family:ui-monospace,Consolas,monospace;word-break:break-all;user-select:all;background:#0a0d11;border:1px solid var(--line);border-radius:8px;padding:10px;font-size:13px}
+.chk{display:flex;gap:8px;align-items:flex-start;margin:8px 0;font-size:14px;color:var(--mut)}
 .desc{margin:0;color:var(--mut);font-size:13px;flex:1}
 .meta{font-size:12px;color:var(--mut)}
 .badge{display:inline-block;background:var(--warn);color:#111;border-radius:6px;padding:1px 7px;font-size:11px;font-weight:600}
@@ -1609,10 +1844,11 @@ ul.tips{margin:0;padding-left:20px;color:var(--mut);font-size:14px}ul.tips li{ma
 </style></head><body>
 <header>
  <div><h1>Netzwerk-Core</h1><div class="sub" id="info"></div></div>
- <div class="row" style="margin:0"><button id="lock" class="sec">🔓 Passwort</button><button id="self" class="sec">Skript aktualisieren</button><button id="all" class="sec">Alle aktualisieren</button></div>
+ <div class="row" style="margin:0;flex-wrap:wrap"><button id="lock" class="sec">🔓 Passwort</button><button id="sys" class="sec">🔗 Systeme</button><button id="pwr" class="sec">⏻ Rechner</button><button id="self" class="sec">Skript aktualisieren</button><button id="all" class="sec">Alle aktualisieren</button></div>
 </header>
 <main>
  <div id="err"></div>
+ <div id="mv" hidden></div>
  <div class="tile" id="net" style="margin-bottom:14px" hidden></div>
  <div id="grid"></div>
  <pre id="log" hidden></pre>
@@ -1623,9 +1859,9 @@ const $=s=>document.querySelector(s);
 {const _f=window.fetch.bind(window);window.fetch=(u,o)=>{o=Object.assign({},o||{});o.headers=Object.assign({'X-NC-Request':'1'},o.headers||{});return _f(u,o);};}
 let busy=false;
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e;}
-let last=null,openId=null,helpOpen=false,openSig='';
+let last=null,openId=null,helpOpen=false,openSig='',offOpen=false;
 const GROUPS=[
-  ['IoT / SmartHome',['mosquitto','flow','dashboard','makro','diagram','kachel','klingel','homekit','solar','matter','hmip','bosch','energie']],
+  ['IoT / SmartHome',['mosquitto','flow','dashboard','makro','diagram','kachel','klingel','sentinel','homekit','solar','matter','hmip','bosch','energie']],
   ['Planungs Tools',['netzwerkplan','rohrleitung','kabelmanager','ablaufplan']],
   ['Werkstatt',['bambu']],
   ['Sonstiges',['overwatch','outfit','chat','sysmon']]];
@@ -1643,6 +1879,7 @@ const GEN={
  hmip:['#16a34a','<path d="M5 9a10 10 0 0 1 14 0M8 12.5a6 6 0 0 1 8 0"/><circle cx="12" cy="16" r="1.2"/><path d="M12 17.5V21"/>'],
  bosch:['#dc2626','<path d="M12 3c3 4 5 6.5 5 9.5a5 5 0 0 1-10 0C7 9.5 9 7 12 3z"/><path d="M10 13.5a2 2 0 0 0 4 0"/>'],
  energie:['#f59e0b','<path d="M13 2L5 13.5h6L10 22l9-12h-6z"/>'],
+ sentinel:['#0f766e','<path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><circle cx="12" cy="11" r="2.5"/>'],
  sysmon:['#475569','<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/><path d="M9 13l2-2 2 2 2-3"/>'],
  netzwerkplan:['#059669','<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>'],
  rohrleitung:['#0369a1','<path d="M3 7h10a4 4 0 0 1 4 4v10"/><path d="M3 13h4a4 4 0 0 1 4 4v4"/>'],
@@ -1656,11 +1893,11 @@ function logo(a){
   const w=el('span','lw');let l;
   if(a.icon){
     l=el('span','logo own');const i=document.createElement('img');i.alt='';i.loading='lazy';
-    i.src='/api/icon?id='+encodeURIComponent(a.id);
+    i.src='/api/icon?id='+encodeURIComponent(a.id)+'&v='+encodeURIComponent(a.icon);
     i.onerror=()=>{const g=genLogo(a.id);l.replaceWith(g);};
     l.append(i);
   }else l=genLogo(a.id);
-  w.append(l,el('span','dot '+(a.up?'up':'down')));
+  w.append(l,el('span','dot '+(a.stopped?'stop':(a.up?'up':'down'))));
   return w;
 }
 function genLogo(id){
@@ -1683,6 +1920,7 @@ function render(d){
   const mk=a=>{
     const t=el('div','tile'),h=el('div','head');
     h.append(logo(a),el('h3',null,a.name));
+    if(a.stopped)h.append(el('span','badge gr','gestoppt'));
     if(a.version)h.append(el('span','ver','v'+a.version));
     t.append(h);
     const r=el('div','row');
@@ -1696,13 +1934,56 @@ function render(d){
     t.append(r);
     return t;
   };
+  const mkOff=a=>{
+    const t=el('div','tile off'),h=el('div','head');
+    h.append(logo(a),el('h3',null,a.name));t.append(h);
+    t.append(el('p','desc',a.desc));
+    if(a.moved){
+      t.append(el('div','meta','Läuft jetzt auf '+a.moved.name+' ('+a.moved.host+') · verschoben '+a.moved.ts+(a.moved.forward?' · Weiterleitung von hier aktiv':'')));
+    }
+    const r=el('div','row');
+    if(a.moved){
+      const l=el('a','btn');l.textContent='Öffnen';
+      l.href='http://'+(a.moved.forward?location.hostname+':'+a.port:a.moved.host+':'+a.moved.port)+'/';l.target='_blank';r.append(l);
+    }
+    const b=el('button',a.moved?'sec':'','Installieren');b.disabled=busy;
+    b.onclick=()=>{
+      if(a.moved&&!confirm(a.name+' läuft auf '+a.moved.name+'. Trotzdem hier installieren? Eine Weiterleitung von hier wird dabei entfernt.'))return;
+      upd(a.id);
+    };
+    r.append(b);
+    if(a.moved){
+      const c=el('button','sec','Eintrag entfernen');c.disabled=busy;
+      c.title='Merkzettel und Weiterleitung entfernen';
+      c.onclick=async()=>{if(!confirm('Eintrag'+(a.moved.forward?' und Weiterleitung':'')+' für '+a.name+' entfernen?'))return;await fetch('/api/moved/clear?id='+encodeURIComponent(a.id),{method:'POST'});load();};
+      r.append(c);
+    }
+    t.append(r);
+    return t;
+  };
+  const inst=a=>a.installed;
   GROUPS.forEach(([title,ids],i)=>{
-    const items=ids.map(id=>d.apps.find(x=>x.id===id)).filter(Boolean);
-    if(i===GROUPS.length-1)d.apps.forEach(a=>{if(!GROUPS.some(g=>g[1].includes(a.id)))items.push(a);});
+    const items=ids.map(id=>d.apps.find(x=>x.id===id)).filter(Boolean).filter(inst);
+    if(i===GROUPS.length-1)d.apps.forEach(a=>{if(inst(a)&&!GROUPS.some(g=>g[1].includes(a.id)))items.push(a);});
     if(!items.length)return;
     root.append(el('h2','grp',title));
     const g=el('div','grid');items.forEach(a=>g.append(mk(a)));root.append(g);
   });
+  const offs=d.apps.filter(a=>!a.installed);
+  if(offs.length){
+    const det=document.createElement('details');det.className='off';det.open=offOpen;
+    det.ontoggle=()=>{offOpen=det.open;};
+    det.append(el('summary',null,'Nicht installierte Dienste ('+offs.length+')'));
+    GROUPS.forEach(([title,ids],i)=>{
+      const items=ids.map(id=>offs.find(x=>x.id===id)).filter(Boolean);
+      if(i===GROUPS.length-1)offs.forEach(a=>{if(!GROUPS.some(g=>g[1].includes(a.id)))items.push(a);});
+      if(!items.length)return;
+      det.append(el('h2','grp',title));
+      const g=el('div','grid');items.forEach(a=>g.append(mkOff(a)));det.append(g);
+    });
+    root.append(det);
+  }
+  renderMove(d.move);
   $('#all').disabled=busy;$('#self').disabled=busy;
   if(openId&&!helpOpen){
     const a=d.apps.find(x=>x.id===openId),sig=JSON.stringify([a,busy]);
@@ -1718,7 +1999,7 @@ function renderSettings(){
   const h=el('h2');h.append(logo(a),el('span',null,a.name));b.append(h);
   b.append(el('p','desc',a.desc));
   const c=el('div','cred');
-  const stat=a.up?'läuft':(a.installed?'gestoppt':'nicht installiert');
+  const stat=a.stopped?'gestoppt (Autostart aus)':(a.up?'läuft':(a.installed?'läuft nicht':'nicht installiert'));
   c.append(el('span',null,'Status'),el('span',null,stat));
   c.append(el('span',null,'Port'),el('span',null,String(a.port)+(a.open_port&&a.open_port!==a.port?' (Einrichtung: '+a.open_port+')':'')));
   if(a.version)c.append(el('span',null,'Version'),el('span',null,'v'+a.version));
@@ -1729,14 +2010,21 @@ function renderSettings(){
   if(a.installed){
     b.append(el('h4',null,'Dienst'));
     const rr=el('div','row2');
-    const rb=el('button','sec','↻ Neustarten');rb.disabled=busy;
+    const rb=el('button','sec','↻ Neustarten');rb.disabled=busy||a.stopped;
     rb.onclick=async()=>{
       if(!confirm(a.name+' neu starten?'+(a.id==='mosquitto'?' Alle MQTT-Verbindungen werden kurz getrennt.':'')))return;
       rb.disabled=true;
       try{await fetch('/api/restart?id='+encodeURIComponent(a.id),{method:'POST'});}catch(e){}
       closeModal();load();loadLog();
     };
-    rr.append(rb);b.append(rr);
+    const sb=el('button','sec',a.stopped?'▶ Starten':'■ Stoppen');sb.disabled=busy;
+    sb.onclick=async()=>{
+      if(!a.stopped&&!confirm(a.name+' stoppen? Der Dienst bleibt aus - auch nach einem Neustart und nach Updates -, bis er hier wieder gestartet wird.'+(a.id==='mosquitto'?' Alle MQTT-Verbindungen werden getrennt.':'')))return;
+      sb.disabled=true;
+      try{await fetch('/api/'+(a.stopped?'start':'stop')+'?id='+encodeURIComponent(a.id),{method:'POST'});}catch(e){}
+      closeModal();load();loadLog();
+    };
+    rr.append(rb,sb);b.append(rr);
   }
   if(a.manage){
     if(!a.installed)b.append(el('h4',null,'Dienst'));
@@ -1772,7 +2060,41 @@ function renderSettings(){
       }else dl.classList.add('off');
     }).catch(()=>{info.textContent='';});
   }
+  if(a.manage&&a.installed)moveSection(a,b);
   const x=el('button','sec','Schließen');x.style.marginTop='18px';x.onclick=closeModal;b.append(x);
+}
+function moveSection(a,b){
+  b.append(el('h4',null,'Auf anderes System verschieben'));
+  if(!last.secured){
+    b.append(el('p','desc','🔒 Verschieben überträgt Einstellungen und Zugangsdaten an ein anderes System und ist erst möglich, wenn die Statusseite ein Passwort hat.'));
+    return;
+  }
+  const box=el('div');b.append(box);
+  fetch('/api/peers').then(x=>x.json()).then(p=>{
+    const ps=(p.peers||[]);
+    if(!ps.length){
+      box.append(el('p','desc','Noch kein anderes System gekoppelt. Oben auf "🔗 Systeme" klicken und das andere System mit seinem Kopplungscode eintragen.'));
+      return;
+    }
+    box.append(el('p','desc','Der Dienst wird hier abgeschaltet und auf dem anderen System mit allen Einstellungen und gespeicherten Daten wieder eingerichtet. Läuft er dort auf einem anderen Prozessortyp (ARM/Intel), wird er dort passend neu installiert.'));
+    const sel=el('select','sel');
+    ps.forEach(q=>{const o=document.createElement('option');o.value=q.host;o.disabled=!q.online;
+      o.textContent=q.name+' ('+q.host+(q.arch?', '+q.arch:'')+')'+(q.online?'':' - nicht erreichbar');sel.append(o);});
+    const lab=el('label','chk');const cb=document.createElement('input');cb.type='checkbox';
+    lab.append(cb,el('span',null,'Bisherige Adresse weiter nutzen: Dieses System leitet '+a.name+' (Port '+a.port+') an das Zielsystem weiter, die Webseite bleibt unter der bisherigen IP-Adresse erreichbar.'));
+    const mb=el('button',null,'Verschieben …');mb.disabled=busy;
+    mb.onclick=async()=>{
+      const q=ps.find(x=>x.host===sel.value);
+      if(!q||!q.online)return;
+      if(!confirm(a.name+' jetzt auf '+q.name+' ('+q.host+') verschieben?\n\nDer Dienst wird kurz angehalten und hier abgeschaltet (Einstellungen/Daten bleiben als Sicherung hier liegen). Das Ziel installiert ihn neu und spielt alle Daten ein.'+(cb.checked?'\nDie bisherige Adresse bleibt per Weiterleitung nutzbar.':'')))return;
+      mb.disabled=true;
+      const r=await fetch('/api/move?id='+encodeURIComponent(a.id)+'&host='+encodeURIComponent(q.host)+'&forward='+(cb.checked?1:0),{method:'POST'});
+      const j=await r.json().catch(()=>({}));
+      if(!r.ok){alert(j.error||'Fehler');mb.disabled=false;return;}
+      closeModal();$('#log').hidden=false;load();loadLog();
+    };
+    box.append(sel,lab,mb);
+  }).catch(()=>{});
 }
 async function doUpload(a,file,msg,btn){
   const zip=/\.zip$/i.test(file.name);
@@ -1785,6 +2107,77 @@ async function doUpload(a,file,msg,btn){
   }catch(e){msg.textContent='Fehler: Verbindung unterbrochen';}
   btn.disabled=false;
 }
+function renderMove(m){
+  const box=$('#mv');
+  if(!m||!m.status){box.hidden=true;return;}
+  box.hidden=false;box.replaceChildren();box.className=m.status==='error'?'err':(m.status==='done'?'ok':'');
+  const t=el('div');
+  if(m.status==='running')t.textContent='⏳ Verschieben läuft: '+(m.step||'');
+  else t.textContent=(m.status==='done'?'✓ ':'✗ ')+(m.msg||'');
+  box.append(t);
+  if(m.status!=='running'){const ok=el('button','sec','OK');ok.onclick=async()=>{await fetch('/api/move/ack',{method:'POST'});load();};box.append(ok);}
+}
+async function peersModal(){
+  const b=$('#mbox');b.replaceChildren(el('h2',null,'Gekoppelte Systeme'));
+  helpOpen=true;$('#modal').hidden=false;
+  if(!last.secured){
+    b.append(el('p','desc','Zum Koppeln und Verschieben muss die Statusseite ein Passwort haben (Kopplungscode und Daten bleiben so geschützt).'));
+    const g=el('button',null,'Passwort festlegen');g.onclick=secModal;b.append(g);
+    const x=el('button','sec','Schließen');x.style.marginLeft='8px';x.onclick=closeModal;b.append(x);return;
+  }
+  b.append(el('p','desc','Mit mehreren Netzwerk-Core-Systemen (ARM und Intel gemischt) lassen sich Dienste von einem auf ein anderes System verschieben. Dazu beide Systeme einmal koppeln: auf dem anderen System den Kopplungscode ablesen und hier mit seiner IP eintragen.'));
+  let p;
+  try{p=await (await fetch('/api/peers')).json();}catch(e){b.append(el('p','desc','Fehler beim Laden'));return;}
+  b.append(el('h4',null,'Dieses System'));
+  b.append(el('p','desc',p.name+' · '+(p.arch||'')+' · Netzwerk-Core '+p.version));
+  b.append(el('div','desc','Kopplungscode dieses Systems (zum Eintragen auf dem anderen System):'));
+  b.append(el('div','code',p.code));
+  b.append(el('h4',null,'Gekoppelte Systeme'));
+  if(!p.peers.length)b.append(el('p','desc','Noch keine.'));
+  p.peers.forEach(q=>{
+    const row=el('div','head');row.style.margin='6px 0';
+    const d=el('span','dot '+(q.online?'up':'down'));row.append(d);
+    const tx=el('span',null,q.name+' · '+q.host+':'+q.port+(q.arch?' · '+q.arch:'')+(q.version?' · v'+q.version:'')+(q.online?'':' · nicht erreichbar'));tx.style.flex='1';
+    const rm=el('button','del','Entfernen');rm.onclick=async()=>{if(!confirm(q.name+' aus der Liste entfernen?'))return;await fetch('/api/peers/remove?host='+encodeURIComponent(q.host),{method:'POST'});peersModal();};
+    row.append(tx,rm);b.append(row);
+  });
+  b.append(el('h4',null,'System hinzufügen'));
+  const h=el('input','inp');h.placeholder='IP-Adresse oder Name des anderen Systems';
+  const po=el('input','inp');po.placeholder='Port der Statusseite (Standard 8090)';po.inputMode='numeric';
+  const c=el('input','inp');c.placeholder='Kopplungscode des anderen Systems';c.autocomplete='off';
+  const msg=el('p','desc');
+  const add=el('button',null,'Koppeln');
+  add.onclick=async()=>{
+    msg.textContent='Verbinde ...';
+    const r=await fetch('/api/peers/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({host:h.value.trim(),port:po.value.trim()||8090,code:c.value.trim()})});
+    const j=await r.json().catch(()=>({}));
+    if(r.ok){msg.textContent='✓ '+(j.name||'')+' gekoppelt.'+(j.warn?' '+j.warn:'');setTimeout(peersModal,1200);}else msg.textContent='Fehler: '+(j.error||('HTTP '+r.status));
+  };
+  const x=el('button','sec','Schließen');x.style.marginLeft='8px';x.onclick=closeModal;
+  b.append(h,po,c,msg,add,x);
+}
+function powerModal(){
+  const b=$('#mbox');b.replaceChildren(el('h2',null,'Rechner'));
+  helpOpen=true;$('#modal').hidden=false;
+  const x=el('button','sec','Schließen');x.style.marginLeft='8px';x.onclick=closeModal;
+  if(!last.secured){
+    b.append(el('p','desc','Neu starten und Herunterfahren ist erst möglich, wenn die Statusseite ein Passwort hat. Sonst könnte jedes Gerät im Netzwerk den Rechner ausschalten.'));
+    const g=el('button',null,'Passwort festlegen');g.onclick=secModal;b.append(g,x);return;
+  }
+  b.append(el('p','desc','System: '+(last.host||location.hostname)+(last.arch?' ('+last.arch+')':'')+'. Alle Dienste werden dabei beendet. Nach dem Herunterfahren ist das System erst wieder erreichbar, wenn es von Hand eingeschaltet wird.'));
+  const msg=el('p','desc');
+  const act=async(action,text)=>{
+    if(!confirm(text))return;
+    const r=await fetch('/api/power?action='+action,{method:'POST'});
+    const j=await r.json().catch(()=>({}));
+    msg.textContent=r.ok?(action==='reboot'?'Neustart läuft - die Seite ist in etwa ein bis zwei Minuten wieder da.':'Das System fährt herunter.'):('Fehler: '+(j.error||r.status));
+  };
+  const rb=el('button','sec','↻ Neu starten');rb.onclick=()=>act('reboot','Das System '+(last.host||'')+' jetzt neu starten?');
+  const pb=el('button','del','⏻ Herunterfahren');pb.onclick=()=>act('poweroff','Das System '+(last.host||'')+' jetzt herunterfahren?');
+  const r=el('div','row2');r.append(rb,pb);b.append(r,msg,x);
+}
+$('#sys').onclick=peersModal;
+$('#pwr').onclick=powerModal;
 function renderNet(n){
   const box=$('#net');
   if(!n||!n.proto){box.hidden=true;return;}
@@ -1922,12 +2315,17 @@ CODE_EXT = (".py", ".pyc", ".pyo", ".pth", ".js", ".mjs", ".cjs", ".sh", ".so", 
 DATA_EXT = (".json", ".ini", ".db", ".sqlite", ".sqlite3", ".mbtiles", ".yaml", ".yml", ".csv", ".txt", ".cfg",
             ".conf", ".toml", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".gpx", ".geojson", ".xml", ".pem", ".key", ".crt")
 MAX_UNPACKED = 600 * 1024 * 1024
+# Videos/Tonaufnahmen: nicht in Sicherungen (zu gross), nur beim Verschieben auf ein anderes System
+MEDIA_EXT = (".mp4", ".mkv", ".webm", ".avi", ".mov", ".ts", ".m4v", ".wav", ".mp3", ".ogg", ".flac")
+MEDIA_DIRS = {"clips", "snaps", "recordings", "videos", "video", "timelapse", "media"}
 
 
-def restore_ok(rel, kind):
+def restore_ok(rel, kind, media=False):
     low = rel.lower()
     if low.endswith(CODE_EXT) or os.path.basename(low).startswith("."):
         return False
+    if media and low.endswith(MEDIA_EXT):
+        return True
     if kind == "app":
         return low.endswith(DATA_EXT)
     return True
@@ -2011,13 +2409,19 @@ def restart_service(app_id):
         _restoring = False
 
 
-def build_zip(app_id):
-    """ZIP mit allen Einstellungs-/Datendateien in eine Temp-Datei schreiben (geoeffnet, Position 0)."""
+def build_zip(app_id, media=False, skip_media_dirs=False):
+    """ZIP mit allen Einstellungs-/Datendateien in eine Temp-Datei schreiben (geoeffnet, Position 0).
+    media=True nimmt auch Videos/Tonaufnahmen mit (Verschieben); skip_media_dirs lässt die Medienordner weg."""
     import tempfile
     import zipfile
     os.makedirs(TMP_DIR, exist_ok=True)
     tf = tempfile.TemporaryFile(dir=TMP_DIR)
     entries = collect(app_id)
+    if not media:
+        entries = [(a, f) for a, f in entries if not a.lower().endswith(MEDIA_EXT)]
+    if skip_media_dirs:
+        entries = [(a, f) for a, f in entries
+                   if not (a.lower().endswith(MEDIA_EXT) or any(p in MEDIA_DIRS for p in a.split("/")[:-1]))]
     with zipfile.ZipFile(tf, "w", zipfile.ZIP_DEFLATED) as z:
         manifest = dict(app=app_id, core=NC_VERSION, created=time.strftime("%Y-%m-%d %H:%M:%S"),
                         files=[a for a, _ in entries])
@@ -2065,7 +2469,7 @@ def workdir_of(app_id):
     return wd if wd and os.path.isdir(wd) else ad
 
 
-def restore_zip(app_id, tmp_path):
+def restore_zip(app_id, tmp_path, media=False):
     import zipfile
     try:
         z = zipfile.ZipFile(tmp_path)
@@ -2092,11 +2496,11 @@ def restore_zip(app_id, tmp_path):
             if name.startswith("app/"):
                 rel = name[4:]
                 dest = safe_join(ad, rel)
-                if dest is None or not data_ok(rel, repo) or not restore_ok(rel, "app"):
+                if dest is None or not data_ok(rel, repo) or not restore_ok(rel, "app", media):
                     continue
             elif name.startswith("data/"):
                 dest = safe_join(os.path.join(BASE, "data", app_id), name[5:])
-                if dest is None or not restore_ok(name[5:], "data"):
+                if dest is None or not restore_ok(name[5:], "data", media):
                     continue
             elif name.startswith("extern/") and app_id in EXTERN:
                 n = name[7:]
@@ -2240,9 +2644,427 @@ def check_auth(header):
     return ok
 
 
+
+# ---------------------------------------------------------------------------
+# Dienste stoppen/starten, Rechner steuern
+# ---------------------------------------------------------------------------
+def toggle_service(app_id, action):
+    """Dienst anhalten (Autostart aus, bleibt auch nach Neustart/Update aus) oder wieder starten."""
+    global _restoring
+    port = 1883 if app_id == "mosquitto" else next((a["port"] for a in load_apps() if a["id"] == app_id), 0)
+    try:
+        os.makedirs(STOP_DIR, exist_ok=True)
+        marker = os.path.join(STOP_DIR, app_id)
+        with open(LOG, "w") as f:
+            f.write(("Stoppe %s ...\n" if action == "stop" else "Starte %s ...\n") % app_id)
+        if action == "stop":
+            open(marker, "w").close()
+            svc_ctl(app_id, "disable")
+            svc_ctl(app_id, "stop")
+            msg = "%s ist gestoppt (Autostart aus)." % app_id
+        else:
+            try:
+                os.remove(marker)
+            except OSError:
+                pass
+            svc_ctl(app_id, "enable")
+            svc_ctl(app_id, "start")
+            ok = False
+            for _ in range(40):
+                time.sleep(1)
+                if port and port_up(port):
+                    ok = True
+                    break
+            msg = ("%s laeuft (Port %s)." % (app_id, port)) if ok else \
+                  "WARNUNG: %s antwortet nach 40 s nicht auf Port %s." % (app_id, port)
+        with open(LOG, "a") as f:
+            f.write(msg + "\n")
+    finally:
+        _restoring = False
+
+
+def power_action(action):
+    """Rechner neu starten oder herunterfahren (leicht verzoegert, damit die Antwort noch rausgeht)."""
+    if os.path.exists("/etc/openwrt_release"):
+        cmd = "reboot" if action == "reboot" else "poweroff"
+    else:
+        cmd = "systemctl reboot" if action == "reboot" else "systemctl poweroff"
+    subprocess.Popen(["/bin/sh", "-c", "sleep 2; sync; " + cmd], stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+# ---------------------------------------------------------------------------
+# Mehrere Systeme: koppeln und Dienste von einem System auf ein anderes verschieben
+# ---------------------------------------------------------------------------
+PEERS_FILE = os.path.join(BASE, "peers.json")
+TOKEN_FILE = os.path.join(BASE, "peer_token")
+FWD = os.path.join(BASE, "bin", "nc-forward.sh")
+MAX_MOVE = 600 * 1024 * 1024
+MIN_PEER_VERSION = (2, 0, 0)
+FWD_PORTS = {"klingel": [8081, 8082, 8083]}      # sonst nur der Hauptport der Anwendung
+MOVE = {}                                         # Zustand des laufenden/letzten Verschiebens
+PEER_JOBS = {}                                    # Zielseite: Installation + Einspielen laufen im Hintergrund
+_peers_lock = threading.Lock()
+_peer_cache = {"t": 0, "data": []}
+
+
+def my_token():
+    t = read(TOKEN_FILE, 100)
+    if len(t) < 32:
+        t = os.urandom(16).hex()
+        tmp = TOKEN_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(t)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, TOKEN_FILE)
+    return t
+
+
+def load_peers():
+    try:
+        d = json.load(open(PEERS_FILE, encoding="utf-8"))
+        return [p for p in d if p.get("host") and p.get("token")]
+    except (OSError, ValueError):
+        return []
+
+
+def save_peers(lst):
+    tmp = PEERS_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(lst, f)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, PEERS_FILE)
+    _peer_cache["t"] = 0
+
+
+def sys_name():
+    return socket.gethostname() or "System"
+
+
+def os_kind():
+    return "openwrt" if os.path.exists("/etc/openwrt_release") else "linux"
+
+
+def peer_call(peer, method, path, body=None, headers=None, timeout=20, token=None):
+    import http.client
+    c = http.client.HTTPConnection(peer["host"], int(peer.get("port") or 8090), timeout=timeout)
+    h = {"X-NC-Peer": token or peer["token"]}
+    h.update(headers or {})
+    try:
+        c.request(method, path, body=body, headers=h)
+        r = c.getresponse()
+        data = r.read()
+    finally:
+        c.close()
+    try:
+        j = json.loads(data.decode("utf-8"))
+    except ValueError:
+        j = {}
+    return r.status, j
+
+
+def peer_info_local():
+    return dict(ok=True, name=sys_name(), version=NC_VERSION, arch=platform.machine(), os=os_kind(),
+                apps=[dict(id=a["id"], installed=os.path.exists(os.path.join(APPS_DIR, a["id"], ".nc_ok")),
+                           port=a["port"]) for a in load_apps()])
+
+
+def peers_overview():
+    """Gekoppelte Systeme mit Erreichbarkeit (kurz zwischengespeichert, Abfragen parallel)."""
+    if time.time() - _peer_cache["t"] < 8:
+        return _peer_cache["data"]
+    peers = load_peers()
+    out = [None] * len(peers)
+
+    def one(i, p):
+        d = dict(host=p["host"], port=int(p.get("port") or 8090), name=p.get("name") or p["host"], online=False,
+                 version="", arch="", os="")
+        try:
+            st, j = peer_call(p, "GET", "/api/peer/info", timeout=2.5)
+            if st == 200 and j.get("ok"):
+                d.update(online=True, name=j.get("name") or d["name"], version=j.get("version", ""),
+                         arch=j.get("arch", ""), os=j.get("os", ""))
+        except Exception:
+            pass
+        out[i] = d
+
+    ts = [threading.Thread(target=one, args=(i, p), daemon=True) for i, p in enumerate(peers)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(3.5)
+    data = [o or dict(host=peers[i]["host"], port=8090, name=peers[i]["host"], online=False, version="", arch="", os="")
+            for i, o in enumerate(out)]
+    _peer_cache.update(t=time.time(), data=data)
+    return data
+
+
+def mlog(msg, step=True):
+    if step:
+        MOVE["step"] = msg
+    try:
+        with open(LOG, "a") as f:
+            f.write(msg + "\n")
+    except OSError:
+        pass
+
+
+class MoveError(Exception):
+    pass
+
+
+def do_move(aid, host, forward):
+    """Dienst auf ein anderes System verschieben: dort installieren, Einstellungen/Daten uebertragen,
+    hier abschalten, optional Weiterleitung von der bisherigen Adresse einrichten."""
+    global _moving
+    app = next((a for a in load_apps() if a["id"] == aid), None)
+    peer = next((p for p in load_peers() if p["host"] == host), None)
+    tf = None
+    handed_over = False          # Ziel hat den Dienst fertig uebernommen
+    try:
+        if not app or not peer:
+            raise MoveError("Dienst oder Zielsystem unbekannt")
+        with open(LOG, "w") as f:
+            f.write("Verschiebe %s auf %s ...\n" % (app["name"], peer.get("name") or host))
+        mlog("Pruefe Zielsystem ...")
+        try:
+            st, info = peer_call(peer, "GET", "/api/peer/info", timeout=10)
+        except Exception as e:
+            raise MoveError("Zielsystem nicht erreichbar (%s)" % e)
+        if st != 200:
+            raise MoveError("Kopplungscode wird vom Zielsystem nicht akzeptiert - bitte System neu koppeln")
+        if vtuple(info.get("version", "0")) < MIN_PEER_VERSION:
+            raise MoveError("Auf dem Zielsystem muss Netzwerk-Core ab Version 2.0.0 laufen")
+        entry = next((x for x in info.get("apps", []) if x["id"] == aid), None)
+        if not entry:
+            raise MoveError("Das Zielsystem kennt diesen Dienst nicht - dort das Skript aktualisieren")
+        if entry.get("installed"):
+            raise MoveError("Auf dem Zielsystem ist der Dienst bereits installiert")
+        st, j = peer_call(peer, "POST", "/api/peer/prepare?id=" + aid, timeout=15)
+        if st != 200:
+            raise MoveError(j.get("error") or "Zielsystem lehnt das Verschieben ab")
+        tport = int(j.get("port") or app["port"])
+
+        mlog("Halte %s auf diesem System an (Daten werden gesichert) ..." % app["name"])
+        svc_ctl(aid, "stop")
+        time.sleep(2)
+        mlog("Packe Einstellungen und Daten ...")
+        tf, n = build_zip(aid, media=True)
+        tf.seek(0, 2)
+        size = tf.tell()
+        note = ""
+        if size > MAX_MOVE:
+            tf.close()
+            tf, n = build_zip(aid, media=True, skip_media_dirs=True)
+            tf.seek(0, 2)
+            size = tf.tell()
+            note = " (Videos/Aufnahmen wurden wegen der Groesse nicht mitgenommen)"
+            if size > MAX_MOVE:
+                raise MoveError("Die Daten sind auch ohne Aufnahmen zu gross zum Verschieben (%d MB)" % (size >> 20))
+        tf.seek(0)
+        mlog("Uebertrage %d Datei(en), %.1f MB%s ..." % (n, size / 1048576.0, note))
+        try:
+            st, j = peer_call(peer, "POST", "/api/peer/receive?id=" + aid, body=tf, timeout=1800,
+                              headers={"Content-Length": str(size), "Content-Type": "application/zip"})
+        except Exception as e:
+            raise MoveError("Uebertragung fehlgeschlagen (%s)" % e)
+        if st != 200:
+            raise MoveError(j.get("error") or "Zielsystem hat die Daten nicht angenommen")
+        job = j.get("job")
+        t0 = time.time()
+        while True:
+            time.sleep(2)
+            try:
+                st, j = peer_call(peer, "GET", "/api/peer/job?job=" + urllib.parse.quote(str(job)), timeout=30)
+            except Exception:
+                if time.time() - t0 > 1800:
+                    raise MoveError("Zielsystem antwortet nicht mehr")
+                continue
+            if j.get("step") and j["step"] != MOVE.get("step"):
+                mlog("Zielsystem: " + j["step"])
+            if j.get("status") == "done":
+                tport = int(j.get("port") or tport)
+                if j.get("warn"):
+                    mlog("Hinweis: " + j["warn"], step=False)
+                break
+            if j.get("status") == "error" or st == 404:
+                raise MoveError("Zielsystem: " + (j.get("msg") or "Job unbekannt"))
+            if time.time() - t0 > 2400:
+                raise MoveError("Zeitueberschreitung auf dem Zielsystem")
+        handed_over = True
+
+        mlog("Schalte %s auf diesem System ab ..." % app["name"])
+        with open(LOG, "a") as f:
+            subprocess.run(["/bin/sh", UNINSTALL, aid, "keep"], stdout=f, stderr=subprocess.STDOUT, timeout=300)
+        ports = FWD_PORTS.get(aid)
+        spec = ["%d:%d" % (p, p) for p in ports] if ports else ["%d:%d" % (app["port"], tport)]
+        os.makedirs(MOVED_DIR, exist_ok=True)
+        with open(os.path.join(MOVED_DIR, aid + ".json"), "w", encoding="utf-8") as f:
+            json.dump(dict(name=peer.get("name") or host, host=host, port=tport, forward=bool(forward),
+                           ts=time.strftime("%Y-%m-%d %H:%M")), f)
+        if forward:
+            mlog("Richte Weiterleitung ein (bisherige Adresse bleibt nutzbar) ...")
+            with open(LOG, "a") as f:
+                subprocess.run(["/bin/sh", FWD, "add", aid, host] + spec, stdout=f, stderr=subprocess.STDOUT, timeout=60)
+        MOVE.update(status="done", step="fertig",
+                    msg="%s laeuft jetzt auf %s%s." % (app["name"], peer.get("name") or host,
+                                                       " und ist weiter unter der bisherigen Adresse erreichbar" if forward else ""))
+        mlog(MOVE["msg"], step=False)
+    except Exception as e:
+        MOVE.update(status="error", msg=str(e))
+        mlog("FEHLER: %s" % e, step=False)
+        if not handed_over and app and not os.path.exists(os.path.join(STOP_DIR, aid)):
+            svc_ctl(aid, "start")
+            mlog("Der Dienst wurde auf diesem System wieder gestartet.", step=False)
+        elif handed_over:
+            mlog("Der Dienst laeuft bereits auf dem Zielsystem; hier ist er noch nicht ganz abgeschaltet.", step=False)
+    finally:
+        _moving = False
+        if tf is not None:
+            try:
+                tf.close()
+            except Exception:
+                pass
+
+
+def recv_job(job, aid, tmp):
+    """Zielsystem: Dienst installieren, empfangene Einstellungen/Daten einspielen, starten."""
+    global _restoring
+    J = PEER_JOBS[job]
+    app = next((a for a in load_apps() if a["id"] == aid), None)
+    try:
+        J.update(step="Installiere %s ..." % app["name"])
+        for _ in range(60):
+            if start_update(aid):
+                break
+            time.sleep(5)
+        else:
+            raise MoveError("Es laeuft gerade eine andere Aktion")
+        while running():
+            time.sleep(1)
+        if not os.path.exists(os.path.join(APPS_DIR, aid, ".nc_ok")):
+            raise MoveError("Installation fehlgeschlagen: " + " | ".join(read(LOG)[-600:].splitlines()[-3:]))
+        J.update(step="Spiele Einstellungen und Daten ein ...")
+        with _lock:
+            _restoring = True
+        try:
+            code, res = restore_zip(aid, tmp, media=True)
+        finally:
+            _restoring = False
+        if code != 200:
+            raise MoveError(res.get("error") or "Einspielen fehlgeschlagen")
+        J.update(step="Starte %s ..." % app["name"])
+        port = app["port"]
+        try:    # Port aus der uebernommenen Konfiguration an dieses System anpassen
+            r = subprocess.run(["/bin/sh", os.path.join(BASE, "bin", "nc-fixport.sh"), aid], capture_output=True,
+                               text=True, timeout=60)
+            if "changed" in r.stdout:
+                svc_ctl(aid, "restart")
+        except Exception:
+            pass
+        ok = False
+        for _ in range(90):
+            time.sleep(1)
+            if port_up(port):
+                ok = True
+                break
+        J.update(status="done", port=port, step="fertig",
+                 warn="" if ok else "Der Dienst antwortet noch nicht auf Port %d - Protokoll pruefen." % port)
+    except Exception as e:
+        J.update(status="error", msg=str(e))
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
+
+    def _peer_ok(self):
+        """Anfragen anderer Netzwerk-Core-Systeme: Kopplungscode statt Passwort."""
+        if hmac.compare_digest(self.headers.get("X-NC-Peer", "").encode(), my_token().encode()):
+            return True
+        time.sleep(1.0)
+        self.close_connection = True
+        self._send(403, json.dumps(dict(error="Kopplungscode ungueltig")))
+        return False
+
+    def _json_body(self, limit=8192):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            return json.loads(self.rfile.read(min(n, limit)).decode("utf-8")) if n > 0 else {}
+        except Exception:
+            return None
+
+    def _peer_get(self, path):
+        if not self._peer_ok():
+            return
+        if path == "/api/peer/info":
+            return self._send(200, json.dumps(peer_info_local()))
+        if path == "/api/peer/job":
+            j = PEER_JOBS.get(urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("job", [""])[0])
+            if not j:
+                return self._send(404, json.dumps(dict(status="error", msg="Job unbekannt")))
+            return self._send(200, json.dumps(j))
+        return self._send(404, json.dumps(dict(error="nicht gefunden")))
+
+    def _peer_post(self, u):
+        if not self._peer_ok():
+            return
+        q = urllib.parse.parse_qs(u.query)
+        aid = q.get("id", [""])[0]
+        if u.path == "/api/peer/register":
+            b = self._json_body()
+            if not b or not isinstance(b.get("token"), str) or len(b["token"]) < 32:
+                return self._send(400, json.dumps(dict(error="ungueltige Anfrage")))
+            host = self.client_address[0]
+            with _peers_lock:
+                lst = [p for p in load_peers() if p["host"] != host]
+                lst.append(dict(host=host, port=int(b.get("port") or 8090), name=str(b.get("name") or host)[:60],
+                                token=b["token"]))
+                save_peers(lst)
+            return self._send(200, json.dumps(dict(ok=True)))
+        app = next((a for a in load_apps() if a["id"] == aid), None)
+        if u.path == "/api/peer/prepare":
+            if not app:
+                return self._send(404, json.dumps(dict(error="Dienst unbekannt")))
+            if os.path.exists(os.path.join(APPS_DIR, aid, ".nc_ok")):
+                return self._send(409, json.dumps(dict(error="Dienst ist hier bereits installiert")))
+            if running():
+                return self._send(409, json.dumps(dict(error="Auf dem Zielsystem laeuft gerade eine andere Aktion")))
+            if port_up(app["port"]) and not os.path.exists(os.path.join(INITD, "nc-fwd-" + aid)):
+                return self._send(409, json.dumps(dict(error="Port %d ist auf dem Zielsystem belegt" % app["port"])))
+            return self._send(200, json.dumps(dict(ok=True, port=app["port"])))
+        if u.path == "/api/peer/receive":
+            length = int(self.headers.get("Content-Length") or 0)
+            if not app or length <= 0 or length > MAX_MOVE + (50 << 20):
+                self.close_connection = True
+                return self._send(400, json.dumps(dict(error="ungueltige Anfrage oder zu gross")))
+            if os.path.exists(os.path.join(APPS_DIR, aid, ".nc_ok")) or running():
+                self.close_connection = True
+                return self._send(409, json.dumps(dict(error="Zielsystem ist gerade nicht bereit")))
+            job = os.urandom(6).hex()
+            tmp = os.path.join(TMP_DIR, "move-%s.zip" % job)
+            os.makedirs(TMP_DIR, exist_ok=True)
+            left = length
+            with open(tmp, "wb") as f:
+                while left > 0:
+                    chunk = self.rfile.read(min(1 << 16, left))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    left -= len(chunk)
+            if left > 0:
+                os.remove(tmp)
+                return self._send(400, json.dumps(dict(error="Upload unvollstaendig")))
+            PEER_JOBS.clear()
+            PEER_JOBS[job] = dict(status="running", step="Daten empfangen", msg="")
+            threading.Thread(target=recv_job, args=(job, aid, tmp), daemon=True).start()
+            return self._send(200, json.dumps(dict(job=job)))
+        return self._send(404, json.dumps(dict(error="nicht gefunden")))
 
     def _guard(self, post=False):
         """Anmeldung (falls ein Passwort gesetzt ist) und Schutz vor Aufrufen von fremden Webseiten."""
@@ -2302,10 +3124,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
+        if path.startswith("/api/peer/"):
+            return self._peer_get(path)
         if not self._guard():
             return
-        if path in ("/api/backup", "/api/help") and not self._need_pw():
+        if path in ("/api/backup", "/api/help", "/api/peers") and not self._need_pw():
             return
+        if path == "/api/peers":
+            return self._send(200, json.dumps(dict(name=sys_name(), arch=platform.machine(), os=os_kind(),
+                                                   version=NC_VERSION, code=my_token(), peers=peers_overview())))
         if path == "/api/files":
             aid, _ = self._app_id()
             if not aid:
@@ -2343,7 +3170,9 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/status":
             refresh_soon()
             self._send(200, json.dumps(dict(version=NC_VERSION, running=running(), secured=auth_cfg() is not None,
-                                            net=net_status(), core=core_status(),
+                                            net=net_status(), core=core_status(), host=sys_name(),
+                                            arch=platform.machine(), npeers=len(load_peers()),
+                                            move=(dict(MOVE, id=MOVE.get("id", "")) if MOVE else None),
                                             apps=all_status())))
         elif path == "/api/help":
             hid = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("id", [""])[0]
@@ -2358,10 +3187,102 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urllib.parse.urlparse(self.path)
+        if u.path.startswith("/api/peer/"):
+            return self._peer_post(u)
         if not self._guard(post=True):
             return
-        if u.path == "/api/restore" and not self._need_pw():
+        if u.path in ("/api/restore", "/api/power", "/api/move", "/api/peers/add", "/api/peers/remove") and not self._need_pw():
             return
+        if u.path in ("/api/stop", "/api/start"):
+            global _restoring
+            aid = urllib.parse.parse_qs(u.query).get("id", [""])[0]
+            known = [a["id"] for a in load_apps() if os.path.exists(os.path.join(APPS_DIR, a["id"], ".nc_ok"))]
+            if aid != "mosquitto" and aid not in known:
+                return self._send(404, json.dumps(dict(error="Anwendung nicht installiert")))
+            if not svc_for(aid):
+                return self._send(404, json.dumps(dict(error="kein Autostart-Dienst gefunden")))
+            with _lock:
+                if running():
+                    return self._send(409, json.dumps(dict(started=False)))
+                _restoring = True
+            threading.Thread(target=toggle_service, args=(aid, u.path.rsplit("/", 1)[1]), daemon=True).start()
+            return self._send(200, json.dumps(dict(started=True)))
+        if u.path == "/api/power":
+            action = urllib.parse.parse_qs(u.query).get("action", [""])[0]
+            if action not in ("reboot", "poweroff"):
+                return self._send(400, json.dumps(dict(error="action=reboot|poweroff")))
+            power_action(action)
+            return self._send(200, json.dumps(dict(started=True)))
+        if u.path == "/api/peers/add":
+            b = self._json_body()
+            host = str((b or {}).get("host", "")).strip()
+            code = str((b or {}).get("code", "")).strip()
+            try:
+                port = int((b or {}).get("port") or 8090)
+            except ValueError:
+                port = 0
+            if not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", host) or not (0 < port < 65536) or len(code) < 32:
+                return self._send(400, json.dumps(dict(error="Adresse oder Kopplungscode ungueltig")))
+            peer = dict(host=host, port=port, token=code, name=host)
+            try:
+                st, j = peer_call(peer, "GET", "/api/peer/info", timeout=8)
+            except Exception as e:
+                return self._send(502, json.dumps(dict(error="Zielsystem nicht erreichbar (%s)" % e)))
+            if st != 200:
+                return self._send(403, json.dumps(dict(error="Kopplungscode wird nicht akzeptiert")))
+            if vtuple(j.get("version", "0")) < MIN_PEER_VERSION:
+                return self._send(400, json.dumps(dict(error="Auf dem anderen System muss Netzwerk-Core ab Version 2.0.0 laufen")))
+            peer["name"] = j.get("name") or host
+            warn = ""
+            try:   # Gegenseite einrichten: dort erscheint dieses System ebenfalls als gekoppelt
+                st, _ = peer_call(peer, "POST", "/api/peer/register", timeout=8,
+                                  body=json.dumps(dict(port=PORT, token=my_token(), name=sys_name())).encode(),
+                                  headers={"Content-Type": "application/json"})
+                if st != 200:
+                    warn = "Das andere System konnte nicht zurueck eingetragen werden."
+            except Exception:
+                warn = "Das andere System konnte nicht zurueck eingetragen werden."
+            with _peers_lock:
+                lst = [p for p in load_peers() if p["host"] != host]
+                lst.append(peer)
+                save_peers(lst)
+            return self._send(200, json.dumps(dict(ok=True, name=peer["name"], warn=warn)))
+        if u.path == "/api/peers/remove":
+            host = urllib.parse.parse_qs(u.query).get("host", [""])[0]
+            with _peers_lock:
+                save_peers([p for p in load_peers() if p["host"] != host])
+            return self._send(200, json.dumps(dict(ok=True)))
+        if u.path == "/api/move":
+            global _moving
+            q = urllib.parse.parse_qs(u.query)
+            aid, host = q.get("id", [""])[0], q.get("host", [""])[0]
+            forward = q.get("forward", ["0"])[0] == "1"
+            known = [a["id"] for a in load_apps() if os.path.exists(os.path.join(APPS_DIR, a["id"], ".nc_ok"))]
+            if aid not in known or aid in ("mosquitto",):
+                return self._send(404, json.dumps(dict(error="Anwendung nicht installiert")))
+            if host not in [p["host"] for p in load_peers()]:
+                return self._send(404, json.dumps(dict(error="Zielsystem nicht gekoppelt")))
+            with _lock:
+                if running():
+                    return self._send(409, json.dumps(dict(started=False, error="Es laeuft gerade eine andere Aktion.")))
+                _moving = True
+                MOVE.clear()
+                MOVE.update(id=aid, host=host, status="running", step="Starte ...", msg="")
+            threading.Thread(target=do_move, args=(aid, host, forward), daemon=True).start()
+            return self._send(200, json.dumps(dict(started=True)))
+        if u.path == "/api/move/ack":
+            if MOVE.get("status") != "running":
+                MOVE.clear()
+            return self._send(200, json.dumps(dict(ok=True)))
+        if u.path == "/api/moved/clear":
+            aid = urllib.parse.parse_qs(u.query).get("id", [""])[0]
+            if aid in [a["id"] for a in load_apps()]:
+                subprocess.run(["/bin/sh", FWD, "del", aid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+                try:
+                    os.remove(os.path.join(MOVED_DIR, aid + ".json"))
+                except OSError:
+                    pass
+            return self._send(200, json.dumps(dict(ok=True)))
         if u.path == "/api/auth":
             try:
                 n = int(self.headers.get("Content-Length") or 0)
@@ -2396,7 +3317,6 @@ class Handler(BaseHTTPRequestHandler):
             ok = start_uninstall(target, mode)
             return self._send(200 if ok else 409, json.dumps(dict(started=ok)))
         if u.path == "/api/restart":
-            global _restoring
             aid = urllib.parse.parse_qs(u.query).get("id", [""])[0]
             known = [a["id"] for a in load_apps() if os.path.exists(os.path.join(APPS_DIR, a["id"], ".nc_ok"))]
             if aid != "mosquitto" and aid not in known:
@@ -2765,8 +3685,11 @@ MQ_EOF
     /etc/init.d/mosquitto restart
     fi
 
-    # 5) Anwendungen
-    for id in $(active_ids); do deploy_app "$id" || log "Anwendung $id uebersprungen (siehe oben)"; done
+    # 5) Anwendungen: nichts wird automatisch installiert. Bereits vorhandene Dienste (Brume) werden
+    #    uebernommen; alles Weitere installierst du auf der Statusseite ("Nicht installierte Dienste").
+    #    Optional beim ersten Aufruf: NC_INSTALL_APPS="bosch energie" sh netzwerk-core-install.sh
+    for id in $(active_ids); do adopt_app "$id" >/dev/null 2>&1 && log "Vorhandenen Dienst uebernommen: $id"; done
+    for id in ${NC_INSTALL_APPS:-}; do deploy_app "$id" || log "Anwendung $id uebersprungen (siehe oben)"; done
 
     # 6) Statusseite (Init-Skript /etc/init.d/nc-core wird vom Hauptskript angelegt)
     "$INITD/nc-core" enable
@@ -2850,10 +3773,10 @@ sync
 if [ "$SELF_UPDATE" = "1" ]; then
     . "$BASE/bin/nc-lib.sh"
     log "Update-Modus: Hilfsskripte und Statusseite erneuert"
+    # neue Dienste werden nicht mehr automatisch installiert; nur noch vorhandene (Brume) uebernommen
     for id in $([ "$NC_HEAL" = "1" ] || active_ids); do
-        if [ ! -f "$BASE/apps/$id/.nc_ok" ]; then
-            log "Neue Anwendung: $id"
-            deploy_app "$id" || log "Anwendung $id uebersprungen (siehe oben)"
+        if [ ! -f "$BASE/apps/$id/.nc_ok" ] && adopt_app "$id" >/dev/null 2>&1; then
+            log "Vorhandenen Dienst uebernommen: $id"
         fi
     done
     # Fehlende Python-Module (webbrowser) ersetzen; bestehende Startskripte anpassen
@@ -2864,7 +3787,7 @@ if [ "$SELF_UPDATE" = "1" ]; then
         if grep -q 'PYTHONPATH=' "$rs"; then
             sed -i "s#PYTHONPATH=\"\([^\"]*\)\"#PYTHONPATH=\"\1:$BASE/pyshims\"#" "$rs"
             rid=$(basename "$rs" .sh)
-            nc_listen | grep -q ":$(app_field "$rid" 4) " || { log "Starte $rid neu (Python-Ersatzmodule)"; "$INITD/nc-$rid" restart >/dev/null 2>&1; }
+            is_stopped "$rid" || nc_listen | grep -q ":$(app_field "$rid" 4) " || { log "Starte $rid neu (Python-Ersatzmodule)"; "$INITD/nc-$rid" restart >/dev/null 2>&1; }
         fi
     done
     # Anwendungen mit Port in der Konfigurationsdatei: Port setzen (8080 kollidiert mit der Router-Oberflaeche)
@@ -2873,7 +3796,7 @@ if [ "$SELF_UPDATE" = "1" ]; then
         wd=$(cat "$BASE/apps/$pid_/.nc_workdir" 2>/dev/null); [ -n "$wd" ] || wd="$BASE/apps/$pid_"
         if [ "$(set_app_port "$pid_" "$wd" "$(app_field "$pid_" 4)")" = "changed" ]; then
             log "$pid_: Port auf $(app_field "$pid_" 4) umgestellt"
-            "$INITD/nc-$pid_" restart >/dev/null 2>&1
+            is_stopped "$pid_" || "$INITD/nc-$pid_" restart >/dev/null 2>&1
         fi
     done
     "$INITD/nc-core" enable 2>/dev/null
