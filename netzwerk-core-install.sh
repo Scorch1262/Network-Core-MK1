@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v2.0.0 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
+#  Netzwerk-Core Installer v2.0.1 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
 #  Ubuntu/Debian (als root):    sudo sh netzwerk-core-install.sh
@@ -1343,7 +1343,7 @@ cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 import base64, hashlib, hmac, json, os, platform, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "2.0.0"
+NC_VERSION = "2.0.1"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"
@@ -1362,6 +1362,7 @@ _proc = None
 _moving = False          # ein Dienst wird gerade auf ein anderes System verschoben
 STOP_DIR = os.path.join(BASE, "stopped")
 MOVED_DIR = os.path.join(BASE, "moved")
+RECV_DIR = os.path.join(BASE, "received")
 
 
 def read(path, limit=400000):
@@ -1546,7 +1547,20 @@ def app_status(a):
                 moved = json.load(open(mf, encoding="utf-8"))
             except (OSError, ValueError):
                 moved = None
-    return dict(id=a["id"], name=a["name"], desc=a["desc"], port=a["port"],
+    received = None
+    rf = os.path.join(RECV_DIR, a["id"] + ".json")
+    if os.path.exists(rf):
+        if not installed:
+            try:
+                os.remove(rf)       # hier nicht mehr installiert: Markierung hinfaellig
+            except OSError:
+                pass
+        else:
+            try:
+                received = json.load(open(rf, encoding="utf-8"))
+            except (OSError, ValueError):
+                received = None
+    return dict(id=a["id"], name=a["name"], desc=a["desc"], port=a["port"], received=received,
                 open_port=OPEN_PORT.get(a["id"], a["port"]), web=True, manage=True, installed=installed,
                 up=port_up(a["port"]) if installed else False,
                 stopped=installed and os.path.exists(os.path.join(STOP_DIR, a["id"])),
@@ -1800,8 +1814,9 @@ main{padding:22px;max-width:1200px;margin:0 auto}
 .logo.own{background:#fff;padding:3px;box-sizing:border-box}
 .logo img{width:100%;height:100%;object-fit:contain}
 #mbox h2{display:flex;align-items:center;gap:12px}
-.dot.up{background:var(--ok)}.dot.down{background:var(--bad)}.dot.stop{background:#64748b}
-.badge.gr{background:#475569;color:#fff}
+.dot.up{background:var(--ok)}.dot.down{background:var(--bad)}.dot.stop{background:#64748b}.dot.fwd{background:#7c3aed}.bdg{margin:-4px 0 8px}
+.badge.gr{background:#475569;color:#fff}.badge.pu{background:#7c3aed;color:#fff}.badge.tl{background:#0e7490;color:#fff}
+.tile.fwd{border-style:dashed;border-color:#7c3aed}.tile.rcv{border-color:#0e7490}
 details.off{margin-top:28px;border-top:1px solid var(--line)}
 details.off>summary{cursor:pointer;padding:12px 0;font-size:13px;font-weight:600;color:var(--mut);text-transform:uppercase;letter-spacing:.06em;list-style:none}
 details.off>summary::before{content:'\25B8  '}
@@ -1897,7 +1912,7 @@ function logo(a){
     i.onerror=()=>{const g=genLogo(a.id);l.replaceWith(g);};
     l.append(i);
   }else l=genLogo(a.id);
-  w.append(l,el('span','dot '+(a.stopped?'stop':(a.up?'up':'down'))));
+  w.append(l,el('span','dot '+(a.moved&&!a.installed?'fwd':(a.stopped?'stop':(a.up?'up':'down')))));
   return w;
 }
 function genLogo(id){
@@ -1923,6 +1938,8 @@ function render(d){
     if(a.stopped)h.append(el('span','badge gr','gestoppt'));
     if(a.version)h.append(el('span','ver','v'+a.version));
     t.append(h);
+    if(a.received){t.classList.add('rcv');const q=el('div','bdg');q.append(el('span','badge tl','↩ übernommen von '+a.received.name));t.append(q);}
+    if(a.received)t.append(el('div','meta','Übernommen von '+a.received.name+' ('+a.received.host+') · '+a.received.ts+(a.received.forward?' · Dort läuft eine Weiterleitung auf diesen Dienst':'')));
     const r=el('div','row');
     if(a.web){
       const l=el('a','btn'+(a.up?'':' off'),'Öffnen');
@@ -1931,6 +1948,25 @@ function render(d){
     const s=el('button','sec gear','⚙');s.title='Einstellungen';s.setAttribute('aria-label','Einstellungen '+a.name);
     if(a.update)s.append(el('span','pip'));
     s.onclick=()=>openSettings(a.id);r.append(s);
+    t.append(r);
+    return t;
+  };
+  const mkFwd=a=>{
+    const t=el('div','tile fwd'),h=el('div','head');
+    h.append(logo(a),el('h3',null,a.name));
+    t.append(h);
+    {const q=el('div','bdg');q.append(el('span','badge pu',(a.moved.forward?'⇄ weitergeleitet an ':'→ läuft auf ')+a.moved.name));t.append(q);}
+    t.append(el('div','meta','Läuft auf '+a.moved.name+' ('+a.moved.host+':'+a.moved.port+') · verschoben '+a.moved.ts+(a.moved.forward?' · diese Adresse wird dorthin weitergeleitet':'')));
+    const r=el('div','row');
+    const l=el('a','btn');l.textContent='Öffnen';
+    l.href='http://'+(a.moved.forward?location.hostname+':'+a.port:a.moved.host+':'+a.moved.port)+'/';l.target='_blank';r.append(l);
+    const c=el('button','sec','Eintrag entfernen');c.disabled=busy;
+    c.title='Markierung'+(a.moved.forward?' und Weiterleitung':'')+' entfernen';
+    c.onclick=async()=>{if(!confirm('Eintrag'+(a.moved.forward?' und Weiterleitung':'')+' für '+a.name+' entfernen?'))return;await fetch('/api/moved/clear?id='+encodeURIComponent(a.id),{method:'POST'});load();};
+    r.append(c);
+    const b=el('button','sec','Hier installieren');b.disabled=busy;
+    b.onclick=()=>{if(confirm(a.name+' läuft auf '+a.moved.name+'. Trotzdem hier installieren? Eine Weiterleitung von hier wird dabei entfernt.'))upd(a.id);};
+    r.append(b);
     t.append(r);
     return t;
   };
@@ -1961,15 +1997,15 @@ function render(d){
     t.append(r);
     return t;
   };
-  const inst=a=>a.installed;
+  const inst=a=>a.installed||!!a.moved;
   GROUPS.forEach(([title,ids],i)=>{
     const items=ids.map(id=>d.apps.find(x=>x.id===id)).filter(Boolean).filter(inst);
     if(i===GROUPS.length-1)d.apps.forEach(a=>{if(inst(a)&&!GROUPS.some(g=>g[1].includes(a.id)))items.push(a);});
     if(!items.length)return;
     root.append(el('h2','grp',title));
-    const g=el('div','grid');items.forEach(a=>g.append(mk(a)));root.append(g);
+    const g=el('div','grid');items.forEach(a=>g.append(a.installed?mk(a):mkFwd(a)));root.append(g);
   });
-  const offs=d.apps.filter(a=>!a.installed);
+  const offs=d.apps.filter(a=>!a.installed&&!a.moved);
   if(offs.length){
     const det=document.createElement('details');det.className='off';det.open=offOpen;
     det.ontoggle=()=>{offOpen=det.open;};
@@ -2864,7 +2900,9 @@ def do_move(aid, host, forward):
         tf.seek(0)
         mlog("Uebertrage %d Datei(en), %.1f MB%s ..." % (n, size / 1048576.0, note))
         try:
-            st, j = peer_call(peer, "POST", "/api/peer/receive?id=" + aid, body=tf, timeout=1800,
+            st, j = peer_call(peer, "POST", "/api/peer/receive?id=" + aid + "&from=" + urllib.parse.quote(sys_name())
+                              + "&fwd=" + ("1" if forward else "0") + "&ports=" + urllib.parse.quote(",".join(str(x) for x in (FWD_PORTS.get(aid) or [app["port"]]))),
+                              body=tf, timeout=1800,
                               headers={"Content-Length": str(size), "Content-Type": "application/zip"})
         except Exception as e:
             raise MoveError("Uebertragung fehlgeschlagen (%s)" % e)
@@ -2927,7 +2965,7 @@ def do_move(aid, host, forward):
                 pass
 
 
-def recv_job(job, aid, tmp):
+def recv_job(job, aid, tmp, origin=None):
     """Zielsystem: Dienst installieren, empfangene Einstellungen/Daten einspielen, starten."""
     global _restoring
     J = PEER_JOBS[job]
@@ -2968,6 +3006,13 @@ def recv_job(job, aid, tmp):
             if port_up(port):
                 ok = True
                 break
+        if origin:
+            try:
+                os.makedirs(RECV_DIR, exist_ok=True)
+                with open(os.path.join(RECV_DIR, aid + ".json"), "w", encoding="utf-8") as f:
+                    json.dump(origin, f)
+            except OSError:
+                pass
         J.update(status="done", port=port, step="fertig",
                  warn="" if ok else "Der Dienst antwortet noch nicht auf Port %d - Protokoll pruefen." % port)
     except Exception as e:
@@ -3062,7 +3107,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, json.dumps(dict(error="Upload unvollstaendig")))
             PEER_JOBS.clear()
             PEER_JOBS[job] = dict(status="running", step="Daten empfangen", msg="")
-            threading.Thread(target=recv_job, args=(job, aid, tmp), daemon=True).start()
+            origin = dict(name=(q.get("from", [""])[0] or self.client_address[0])[:60], host=self.client_address[0],
+                          forward=(q.get("fwd", ["0"])[0] == "1"), ports=q.get("ports", [""])[0][:40],
+                          ts=time.strftime("%Y-%m-%d %H:%M"))
+            threading.Thread(target=recv_job, args=(job, aid, tmp, origin), daemon=True).start()
             return self._send(200, json.dumps(dict(job=job)))
         return self._send(404, json.dumps(dict(error="nicht gefunden")))
 
