@@ -1,13 +1,13 @@
 # Network-Core-MK1
 
-Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.1.1**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
+Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.2.0**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
 
 ![Oberfläche des Netzwerk-Core](docs/oberflaeche.png)
 
 ## Was wird installiert?
 
 - `nano`, `mosquitto` (MQTT-Broker, Port 1883)
-- bis zu 22 Anwendungen aus GitHub (Katalog), jeweils mit Autostart – **nur die, die du installierst** (siehe unten)
+- bis zu 23 Anwendungen aus GitHub (Katalog), jeweils mit Autostart – **nur die, die du installierst** (siehe unten)
 - die Statusseite **Netzwerk-Core** auf Port **8090**
 
 | Anwendung | Port |
@@ -26,6 +26,7 @@ Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/De
 | Bosch-WP-Dashboard | 8084 |
 | Energie-Dashboard | 8100 |
 | Sentinel MK2 (Bewegungserkennung, braucht numpy und ffmpeg; Port 8101, weil 8098 die Matter-Bridge nutzt) | 8101 |
+| Siemens-Dashboard (Geschirrspüler und Induktionskochfeld, braucht Python 3.13, siehe unten) | 8105 |
 | MQTT Kachel-Dashboard | 8085 |
 | Klingelbildschirm (MK3) | 8081 / 8082 (Anzeigen), 8083 (Einrichtung, Button *Öffnen*) |
 | Rohrleitungsplan | 8087 |
@@ -79,6 +80,10 @@ Am Ende stellt das Skript den Router auf **Netzwerkteilnehmer ohne Routing** um:
 - DHCP-Server einschalten: Button auf der Statusseite oder `sh /root/Netzwerk-Core/bin/nc-network.sh dhcp-on`.
 - Umstellung überspringen: `NC_SKIP_NETWORK=1 sh netzwerk-core-install.sh`
 - Originalzustand wiederherstellen: `sh /root/Netzwerk-Core/bin/nc-network.sh restore`
+
+## Siemens-Dashboard und Python 3.13
+
+Das Siemens-Dashboard braucht Python **3.13** (seine Bibliothek `home-disconnect` verlangt das). Der Netzwerk-Core nutzt ein vorhandenes Python 3.13 oder lädt beim Installieren des Dienstes selbst eines herunter (über das Werkzeug `uv`, nach `/root/Netzwerk-Core/py`, ohne das System-Python zu verändern). Dafür braucht das System Internetzugang zu PyPI und GitHub. Auf Ubuntu 25.04 und neuer ist Python 3.13 ohnehin vorhanden. Schlägt der Download fehl, steht im Installationsprotokoll der Grund. Die Geräteschlüssel (ZIP aus dem Home Connect Profile Downloader) werden in den Einstellungen des Dienstes importiert und liegen im Ordner `daten` des Dienstes; sie sind in Sicherungen und beim Verschieben enthalten.
 
 ## Dienste auswählen (ab 2.0.0)
 

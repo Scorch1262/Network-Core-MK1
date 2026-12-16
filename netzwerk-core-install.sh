@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v2.1.1 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
+#  Netzwerk-Core Installer v2.2.0 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
 #  Ubuntu/Debian (als root):    sudo sh netzwerk-core-install.sh
@@ -73,6 +73,7 @@ hmip|HmIP-MQTT-Bridge|HmIP-MQTT-Bridge-MK1|8099|app.py|||Homematic-IP-Sensoren (
 solar|Huawei-Solar-Dashboard|Huawei-Solar-Dashboard-MK1|8093|app.py|||Huawei-Wechselrichter und Akkus: Webseite und MQTT
 bosch|Bosch-WP-Dashboard|Bosch-WP-Dashboard-MK1|8084|app.py|||Bosch-Waermepumpe (Connect-Key K40RF) auf Webseite und MQTT
 energie|Energie-Dashboard|Energie-Dashboard-MK2|8100|app.py|||Energie: Waermepumpe, Solar und Stromzaehler auf Webseite und MQTT
+siemens|Siemens-Dashboard|Siemens-Dashboard-MK1|8105|app.py|||Siemens-Geschirrspueler und Induktionskochfeld lokal auslesen (braucht Python 3.13)|--port 8105 --host 0.0.0.0 --kein-browser
 sysmon|System-Monitor MQTT|System-Monitor-MQTT-MK1|8096|main.py|||Systemwerte (CPU, RAM, Temperaturen, Lueftung) des Routers per MQTT senden|--service
 kachel|MQTT Kachel-Dashboard|MQTT-Kachel-Dashboard-MK1|8085|app.py|||MQTT-Topics als Kacheln mit Symbolen und Schwellwerten|
 klingel|Klingelbildschirm|MQTT-Klingelbildschirm-MK3|8081|@install.sh|||Klingel-Dashboard mit Kamerabild und Tueroeffner (Einrichtung: Port 8083)|
@@ -434,7 +435,35 @@ resolve_entry() {   # workdir entry
 }
 
 # Python-Abhaengigkeiten je Anwendung isoliert in .pylibs
+# Manche Dienste brauchen ein neueres Python als das System (z. B. Siemens-Dashboard: 3.13)
+find_py313() {
+    for _c in python3.14 python3.13 python3 "$BASE"/py/cpython-3.1[3-9]*/bin/python3; do
+        _p=$(command -v "$_c" 2>/dev/null || ls "$_c" 2>/dev/null | head -1)
+        [ -n "$_p" ] || continue
+        if "$_p" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 13) else 1)' 2>/dev/null; then PY313=$_p; return 0; fi
+    done
+    return 1
+}
+ensure_py313() {
+    find_py313 && return 0
+    log "Dieser Dienst braucht Python 3.13 (System: $(python3 -V 2>&1)) - lade es herunter ..."
+    mkdir -p "$BASE/py" "$BASE/uvtool"
+    if python3 -m pip install --no-cache-dir --disable-pip-version-check --target "$BASE/uvtool" uv >/dev/null 2>&1 \
+       && [ -x "$BASE/uvtool/bin/uv" ]; then
+        UV_PYTHON_INSTALL_DIR="$BASE/py" UV_CACHE_DIR="$BASE/uvcache" "$BASE/uvtool/bin/uv" python install 3.13 >/dev/null 2>&1 \
+            || log "  WARNUNG: Download von Python 3.13 fehlgeschlagen"
+        rm -rf "$BASE/uvcache"
+    else
+        log "  WARNUNG: Hilfsprogramm uv nicht installierbar"
+    fi
+    find_py313 && { log "  Python 3.13 bereit: $PY313"; return 0; }
+    log "FEHLER: Python 3.13 nicht verfuegbar. Auf Ubuntu: sudo apt install python3.13 (oder Ubuntu 25.04+), danach erneut installieren."
+    return 1
+}
+
 python_deps() {
+    PYBIN=python3
+    if [ "$id" = siemens ]; then ensure_py313 || return 1; PYBIN=$PY313; fi
     reqsrc="$workdir/requirements.txt"; [ -f "$reqsrc" ] || reqsrc="$appdir/requirements.txt"
     if [ -f "$reqsrc" ]; then
         grep -v -i -E '^[[:space:]]*(pyinstaller|#|$)' "$reqsrc" > "$tmp/req.txt"
@@ -455,14 +484,14 @@ python_deps() {
     sum=$(md5sum "$tmp/req.txt" | cut -d' ' -f1)
     if grep -q '[^[:space:]]' "$tmp/req.txt" && { [ "$sum" != "$(cat "$appdir/.nc_req" 2>/dev/null)" ] || [ ! -d "$appdir/.pylibs" ]; }; then
         log "Installiere Python-Pakete ..."
-        if python3 -m pip install --no-cache-dir --disable-pip-version-check --upgrade \
+        if $PYBIN -m pip install --no-cache-dir --disable-pip-version-check --upgrade \
               --only-binary=pillow,numpy,scipy,pandas,lxml,cryptography --target "$appdir/.pylibs" -r "$tmp/req.txt"; then
             echo "$sum" > "$appdir/.nc_req"
         else
             # Gesamtinstallation scheitert oft an Paketen, die sich auf dem Router nicht bauen lassen
             # (z. B. Pillow). Dann: Pakete einzeln, schwere Zusatzpakete werden uebersprungen.
             log "Gesamtinstallation fehlgeschlagen - installiere Pakete einzeln (ohne nicht baubare Zusatzpakete) ..."
-            out=$(python3 "$BASE/bin/nc-pipdeps.py" "$appdir/.pylibs" "$tmp/req.txt" 2>&1); rc=$?
+            out=$($PYBIN "$BASE/bin/nc-pipdeps.py" "$appdir/.pylibs" "$tmp/req.txt" 2>&1); rc=$?
             echo "$out" | while IFS= read -r l; do log "  $l"; done
             skipped=$(echo "$out" | sed -n 's/^SKIPPED //p' | tr '\n' ' ')
             if echo " $skipped" | grep -q ' pillow '; then
@@ -478,6 +507,7 @@ python_deps() {
         fi
     fi
     interp=/usr/bin/python3
+    [ "$PYBIN" = python3 ] || interp=$PYBIN
     return 0
 }
 
@@ -1346,7 +1376,7 @@ cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 import base64, hashlib, hmac, json, os, platform, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "2.1.1"
+NC_VERSION = "2.2.0"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"
@@ -1904,7 +1934,7 @@ let busy=false;
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e;}
 let last=null,openId=null,helpOpen=false,openSig='',offOpen=false;
 const GROUPS=[
-  ['IoT / SmartHome',['mosquitto','flow','dashboard','makro','diagram','kachel','klingel','sentinel','homekit','solar','matter','hmip','bosch','energie']],
+  ['IoT / SmartHome',['mosquitto','flow','dashboard','makro','diagram','kachel','klingel','sentinel','homekit','solar','matter','hmip','bosch','energie','siemens']],
   ['Planungs Tools',['netzwerkplan','rohrleitung','kabelmanager','ablaufplan']],
   ['Werkstatt',['bambu']],
   ['Sonstiges',['overwatch','outfit','chat','sysmon']]];
@@ -1922,6 +1952,7 @@ const GEN={
  hmip:['#16a34a','<path d="M5 9a10 10 0 0 1 14 0M8 12.5a6 6 0 0 1 8 0"/><circle cx="12" cy="16" r="1.2"/><path d="M12 17.5V21"/>'],
  bosch:['#dc2626','<path d="M12 3c3 4 5 6.5 5 9.5a5 5 0 0 1-10 0C7 9.5 9 7 12 3z"/><path d="M10 13.5a2 2 0 0 0 4 0"/>'],
  energie:['#f59e0b','<path d="M13 2L5 13.5h6L10 22l9-12h-6z"/>'],
+ siemens:['#0e7490','<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 7h8"/>'],
  sentinel:['#0f766e','<path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><circle cx="12" cy="11" r="2.5"/>'],
  sysmon:['#475569','<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/><path d="M9 13l2-2 2 2 2-3"/>'],
  netzwerkplan:['#059669','<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>'],
