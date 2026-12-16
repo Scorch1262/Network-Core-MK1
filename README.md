@@ -1,6 +1,6 @@
 # Network-Core-MK1
 
-Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.2.0**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
+Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.2.1**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
 
 ![Oberfläche des Netzwerk-Core](docs/oberflaeche.png)
 
@@ -83,7 +83,7 @@ Am Ende stellt das Skript den Router auf **Netzwerkteilnehmer ohne Routing** um:
 
 ## Siemens-Dashboard und Python 3.13
 
-Das Siemens-Dashboard braucht Python **3.13** (seine Bibliothek `home-disconnect` verlangt das). Der Netzwerk-Core nutzt ein vorhandenes Python 3.13 oder lädt beim Installieren des Dienstes selbst eines herunter (über das Werkzeug `uv`, nach `/root/Netzwerk-Core/py`, ohne das System-Python zu verändern). Dafür braucht das System Internetzugang zu PyPI und GitHub. Auf Ubuntu 25.04 und neuer ist Python 3.13 ohnehin vorhanden. Schlägt der Download fehl, steht im Installationsprotokoll der Grund. Die Geräteschlüssel (ZIP aus dem Home Connect Profile Downloader) werden in den Einstellungen des Dienstes importiert und liegen im Ordner `daten` des Dienstes; sie sind in Sicherungen und beim Verschieben enthalten.
+Das Siemens-Dashboard braucht Python **3.13** (seine Bibliothek `home-disconnect` verlangt das). Der Netzwerk-Core nutzt ein vorhandenes Python 3.13 oder lädt beim Installieren des Dienstes selbst eines herunter (über das Werkzeug `uv`, nach `/root/Netzwerk-Core/py`, ohne das System-Python zu verändern). Dafür braucht das System Internetzugang zu PyPI und GitHub. Auf Ubuntu 25.04 und neuer ist Python 3.13 ohnehin vorhanden. Schlägt der Download fehl, steht im Installationsprotokoll der Grund. Auf dem Router (OpenWrt/musl, kein Compiler) gibt es für `pycryptodome` oft kein passendes Fertigpaket; dann versucht der Netzwerk-Core erst vorgefertigte musl-Pakete und nutzt sonst eine mitgelieferte reine Python-Variante für AES (etwas langsamer, für die Datenmengen des Dashboards unerheblich). Die Geräteschlüssel (ZIP aus dem Home Connect Profile Downloader) werden in den Einstellungen des Dienstes importiert und liegen im Ordner `daten` des Dienstes; sie sind in Sicherungen und beim Verschieben enthalten.
 
 ## Dienste auswählen (ab 2.0.0)
 

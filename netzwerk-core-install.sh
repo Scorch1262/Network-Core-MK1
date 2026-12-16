@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v2.2.0 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
+#  Netzwerk-Core Installer v2.2.1 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
 #  Ubuntu/Debian (als root):    sudo sh netzwerk-core-install.sh
@@ -461,6 +461,16 @@ ensure_py313() {
     return 1
 }
 
+# Vorgefertigte musl-Pakete erzwingen (pip erkennt die Router-musl-Version oft nicht passend; kein Compiler vorhanden)
+nc_pip_musl() {
+    ls /lib/ld-musl-* >/dev/null 2>&1 || return 1
+    _a=$(uname -m)
+    log "  Versuche vorgefertigte musl-Pakete ($_a) ..."
+    $PYBIN -m pip install --no-cache-dir --disable-pip-version-check --upgrade --target "$appdir/.pylibs" --no-deps \
+        --only-binary=:all: --python-version 3.13 --implementation cp \
+        --platform "musllinux_1_1_$_a" --platform "musllinux_1_2_$_a" -r "$tmp/req.txt" >/dev/null 2>&1
+}
+
 python_deps() {
     PYBIN=python3
     if [ "$id" = siemens ]; then ensure_py313 || return 1; PYBIN=$PY313; fi
@@ -485,7 +495,8 @@ python_deps() {
     if grep -q '[^[:space:]]' "$tmp/req.txt" && { [ "$sum" != "$(cat "$appdir/.nc_req" 2>/dev/null)" ] || [ ! -d "$appdir/.pylibs" ]; }; then
         log "Installiere Python-Pakete ..."
         if $PYBIN -m pip install --no-cache-dir --disable-pip-version-check --upgrade \
-              --only-binary=pillow,numpy,scipy,pandas,lxml,cryptography --target "$appdir/.pylibs" -r "$tmp/req.txt"; then
+              --only-binary=pillow,numpy,scipy,pandas,lxml,cryptography,pycryptodome --target "$appdir/.pylibs" -r "$tmp/req.txt" \
+           || { [ "$PYBIN" != python3 ] && nc_pip_musl; }; then
             echo "$sum" > "$appdir/.nc_req"
         else
             # Gesamtinstallation scheitert oft an Paketen, die sich auf dem Router nicht bauen lassen
@@ -502,9 +513,16 @@ python_deps() {
                 fi
             fi
             if [ $rc -ne 0 ]; then log "FEHLER: erforderliche Pakete fehlen (siehe oben)"; return 1; fi
-            [ -n "$skipped" ] && log "HINWEIS: optionale Pakete fehlen: $skipped- betrifft nur Funktionen, die sie brauchen (z. B. PDF mit Bildern)"
+            skipped=$(echo " $skipped" | sed 's/ pycryptodome//g')    # wird unten ersetzt (reine Python-Variante)
+            [ -n "$(echo $skipped)" ] && log "HINWEIS: optionale Pakete fehlen: $skipped- betrifft nur Funktionen, die sie brauchen (z. B. PDF mit Bildern)"
             echo "$sum" > "$appdir/.nc_req"
         fi
+    fi
+    # pycryptodome nicht lauffaehig (kein Wheel, kein Compiler)? Dann reine Python-Variante (nur AES + Random)
+    if grep -qi '^pycryptodome' "$tmp/req.txt" 2>/dev/null \
+       && ! PYTHONPATH="$appdir/.pylibs" $PYBIN -c 'from Crypto.Cipher import AES; from Crypto.Random import get_random_bytes; AES.new(b"0"*16, AES.MODE_CBC, b"0"*16).encrypt(b"0"*16)' 2>/dev/null; then
+        $PYBIN "$BASE/bin/nc-aesshim.py" "$appdir/.pylibs" >/dev/null 2>&1 \
+            && log "HINWEIS: pycryptodome nicht installierbar - verwende die reine Python-Variante (AES, etwas langsamer)"
     fi
     interp=/usr/bin/python3
     [ "$PYBIN" = python3 ] || interp=$PYBIN
@@ -1031,6 +1049,180 @@ NC_UNINSTALL_EOF
 # ---------------------------------------------------------------------------
 # Hilfsprogramm fuer Python-Pakete, die sich auf dem Router nicht bauen lassen
 # ---------------------------------------------------------------------------
+cat > "$BASE/bin/nc-aesshim.py" <<'NC_AESSHIM_EOF'
+#!/usr/bin/python3
+# Netzwerk-Core: reine Python-Ersatzvariante fuer das Paket "pycryptodome" (nur AES-CBC/ECB und get_random_bytes).
+# Wird nur verwendet, wenn pycryptodome auf dem System nicht installierbar/lauffaehig ist (z. B. Router ohne
+# passendes Wheel und ohne Compiler). Aufruf: nc-aesshim.py <Zielordner>   (legt <Zielordner>/Crypto/... an)
+import os, shutil, sys
+
+AES_SRC = r'''
+# Reine Python-Variante (Netzwerk-Core): AES-CBC/ECB, kompatibel zu Crypto.Cipher.AES (Teilmenge)
+import os as _os
+
+MODE_ECB = 1
+MODE_CBC = 2
+block_size = 16
+key_size = (16, 24, 32)
+
+
+def _build():
+    sbox = [0] * 256
+    p = q = 1
+    while True:
+        p = (p ^ ((p << 1) & 0xFF) ^ (0x1B if p & 0x80 else 0)) & 0xFF
+        q = (q ^ (q << 1)) & 0xFF
+        q = (q ^ (q << 2)) & 0xFF
+        q = (q ^ (q << 4)) & 0xFF
+        if q & 0x80:
+            q ^= 0x09
+        x = q
+        for n in (1, 2, 3, 4):
+            x ^= ((q << n) | (q >> (8 - n))) & 0xFF
+        sbox[p] = (x ^ 0x63) & 0xFF
+        if p == 1:
+            break
+    sbox[0] = 0x63
+    inv = [0] * 256
+    for i, v in enumerate(sbox):
+        inv[v] = i
+
+    def mul(a, b):
+        r = 0
+        while b:
+            if b & 1:
+                r ^= a
+            a = ((a << 1) ^ (0x11B if a & 0x80 else 0)) & 0xFF
+            b >>= 1
+        return r
+
+    m = {k: [mul(i, k) for i in range(256)] for k in (2, 3, 9, 11, 13, 14)}
+    return sbox, inv, m
+
+
+_SBOX, _INV, _M = _build()
+_M2, _M3, _M9, _M11, _M13, _M14 = (_M[k] for k in (2, 3, 9, 11, 13, 14))
+
+
+def _expand(key):
+    nk = len(key) // 4
+    nr = nk + 6
+    w = [list(key[4 * i:4 * i + 4]) for i in range(nk)]
+    rcon = 1
+    for i in range(nk, 4 * (nr + 1)):
+        t = list(w[i - 1])
+        if i % nk == 0:
+            t = t[1:] + t[:1]
+            t = [_SBOX[b] for b in t]
+            t[0] ^= rcon
+            rcon = ((rcon << 1) ^ (0x11B if rcon & 0x80 else 0)) & 0xFF
+        elif nk > 6 and i % nk == 4:
+            t = [_SBOX[b] for b in t]
+        w.append([a ^ b for a, b in zip(w[i - nk], t)])
+    return [sum((w[4 * r + c] for c in range(4)), []) for r in range(nr + 1)], nr
+
+
+def _enc_block(rk, nr, blk):
+    s = [b ^ k for b, k in zip(blk, rk[0])]
+    for r in range(1, nr + 1):
+        s = [_SBOX[b] for b in s]
+        s = [s[0], s[5], s[10], s[15], s[4], s[9], s[14], s[3], s[8], s[13], s[2], s[7], s[12], s[1], s[6], s[11]]
+        if r != nr:
+            o = []
+            for c in range(0, 16, 4):
+                a0, a1, a2, a3 = s[c:c + 4]
+                o += [_M2[a0] ^ _M3[a1] ^ a2 ^ a3, a0 ^ _M2[a1] ^ _M3[a2] ^ a3,
+                      a0 ^ a1 ^ _M2[a2] ^ _M3[a3], _M3[a0] ^ a1 ^ a2 ^ _M2[a3]]
+            s = o
+        s = [b ^ k for b, k in zip(s, rk[r])]
+    return bytes(s)
+
+
+def _dec_block(rk, nr, blk):
+    s = [b ^ k for b, k in zip(blk, rk[nr])]
+    for r in range(nr - 1, -1, -1):
+        s = [s[0], s[13], s[10], s[7], s[4], s[1], s[14], s[11], s[8], s[5], s[2], s[15], s[12], s[9], s[6], s[3]]
+        s = [_INV[b] for b in s]
+        s = [b ^ k for b, k in zip(s, rk[r])]
+        if r != 0:
+            o = []
+            for c in range(0, 16, 4):
+                a0, a1, a2, a3 = s[c:c + 4]
+                o += [_M14[a0] ^ _M11[a1] ^ _M13[a2] ^ _M9[a3], _M9[a0] ^ _M14[a1] ^ _M11[a2] ^ _M13[a3],
+                      _M13[a0] ^ _M9[a1] ^ _M14[a2] ^ _M11[a3], _M11[a0] ^ _M13[a1] ^ _M9[a2] ^ _M14[a3]]
+            s = o
+    return bytes(s)
+
+
+class _Cipher:
+    def __init__(self, key, mode, iv):
+        if len(key) not in key_size:
+            raise ValueError("Incorrect AES key length (%d bytes)" % len(key))
+        if mode not in (MODE_ECB, MODE_CBC):
+            raise ValueError("Modus nicht unterstuetzt")
+        self._rk, self._nr = _expand(bytes(key))
+        self._mode = mode
+        self._enc_iv = self._dec_iv = bytes(iv) if iv is not None else b"\0" * 16
+        if mode == MODE_CBC and len(self._enc_iv) != 16:
+            raise ValueError("Incorrect IV length (it must be 16 bytes long)")
+        self.block_size = 16
+
+    def encrypt(self, data):
+        data = bytes(data)
+        if len(data) % 16:
+            raise ValueError("Data must be aligned to block boundary in CBC mode")
+        out = []
+        prev = self._enc_iv
+        for i in range(0, len(data), 16):
+            blk = data[i:i + 16]
+            if self._mode == MODE_CBC:
+                blk = bytes(a ^ b for a, b in zip(blk, prev))
+            prev = _enc_block(self._rk, self._nr, blk)
+            out.append(prev)
+        self._enc_iv = prev
+        return b"".join(out)
+
+    def decrypt(self, data):
+        data = bytes(data)
+        if len(data) % 16:
+            raise ValueError("Data must be aligned to block boundary in CBC mode")
+        out = []
+        prev = self._dec_iv
+        for i in range(0, len(data), 16):
+            blk = data[i:i + 16]
+            plain = _dec_block(self._rk, self._nr, blk)
+            if self._mode == MODE_CBC:
+                plain = bytes(a ^ b for a, b in zip(plain, prev))
+            prev = blk
+            out.append(plain)
+        self._dec_iv = prev
+        return b"".join(out)
+
+
+def new(key, mode=MODE_ECB, *args, **kw):
+    iv = kw.get("iv") or kw.get("IV")
+    if iv is None and args:
+        iv = args[0]
+    return _Cipher(key, mode, iv)
+'''
+
+FILES = {
+    "Crypto/__init__.py": "# Netzwerk-Core: reine Python-Ersatzvariante (nur AES und Random)\n",
+    "Crypto/Cipher/__init__.py": "",
+    "Crypto/Cipher/AES.py": AES_SRC,
+    "Crypto/Random/__init__.py": "import os as _os\n\n\ndef get_random_bytes(n):\n    return _os.urandom(n)\n",
+}
+
+target = sys.argv[1]
+shutil.rmtree(os.path.join(target, "Crypto"), ignore_errors=True)
+for rel, txt in FILES.items():
+    p = os.path.join(target, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(txt)
+print("ok")
+NC_AESSHIM_EOF
+chmod +x "$BASE/bin/nc-aesshim.py"
 cat > "$BASE/bin/nc-pipdeps.py" <<'NC_PIPDEPS_EOF'
 #!/usr/bin/python3
 # Netzwerk-Core: Python-Pakete installieren, wenn die Gesamtinstallation scheitert
@@ -1041,7 +1233,7 @@ import glob, os, re, subprocess, sys
 
 target, req = sys.argv[1], sys.argv[2]
 HEAVY = {"pillow", "numpy", "scipy", "pandas", "lxml", "cryptography", "pydantic-core", "grpcio",
-         "opencv-python", "matplotlib", "scikit-learn", "cffi", "pyzmq", "psycopg2"}
+         "opencv-python", "matplotlib", "scikit-learn", "cffi", "pyzmq", "psycopg2", "pycryptodome"}
 FORCE_FAIL = set(os.environ.get("NC_PIP_SKIP", "").split())   # Testhilfe
 PIP = [sys.executable, "-m", "pip", "install", "--no-cache-dir", "--disable-pip-version-check",
        "--upgrade", "--target", target]
@@ -1376,7 +1568,7 @@ cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 import base64, hashlib, hmac, json, os, platform, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "2.2.0"
+NC_VERSION = "2.2.1"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"
