@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v2.2.1 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
+#  Netzwerk-Core Installer v2.2.2 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
 #  Ubuntu/Debian (als root):    sudo sh netzwerk-core-install.sh
@@ -74,6 +74,7 @@ solar|Huawei-Solar-Dashboard|Huawei-Solar-Dashboard-MK1|8093|app.py|||Huawei-Wec
 bosch|Bosch-WP-Dashboard|Bosch-WP-Dashboard-MK1|8084|app.py|||Bosch-Waermepumpe (Connect-Key K40RF) auf Webseite und MQTT
 energie|Energie-Dashboard|Energie-Dashboard-MK2|8100|app.py|||Energie: Waermepumpe, Solar und Stromzaehler auf Webseite und MQTT
 siemens|Siemens-Dashboard|Siemens-Dashboard-MK1|8105|app.py|||Siemens-Geschirrspueler und Induktionskochfeld lokal auslesen (braucht Python 3.13)|--port 8105 --host 0.0.0.0 --kein-browser
+wallbox|Huawei-Wallbox-Dashboard|Huawei-Wallbox-Dashboard-MK1|8106|app.py|||Huawei-Wallbox (11 kW) auf Webseite und MQTT auslesen
 sysmon|System-Monitor MQTT|System-Monitor-MQTT-MK1|8096|main.py|||Systemwerte (CPU, RAM, Temperaturen, Lueftung) des Routers per MQTT senden|--service
 kachel|MQTT Kachel-Dashboard|MQTT-Kachel-Dashboard-MK1|8085|app.py|||MQTT-Topics als Kacheln mit Symbolen und Schwellwerten|
 klingel|Klingelbildschirm|MQTT-Klingelbildschirm-MK3|8081|@install.sh|||Klingel-Dashboard mit Kamerabild und Tueroeffner (Einrichtung: Port 8083)|
@@ -336,7 +337,7 @@ NC_PYYAML_EOF
 }
 
 # Anwendungen, deren Web-Port in einer Konfigurationsdatei steht (nicht per Argument)
-PORT_CFG_IDS="netzwerkplan rohrleitung kabelmanager ablaufplan overwatch sysmon solar bosch energie"
+PORT_CFG_IDS="netzwerkplan rohrleitung kabelmanager ablaufplan overwatch sysmon solar bosch energie wallbox"
 # Port in System-Monitor-MQTT-MK1.json ("web.port") setzen; Datei wird bei Bedarf angelegt (Standardport 8095 ist belegt)
 set_sysmon_port() {   # datei port
     python3 - "$1" "$2" <<'NC_PYSYSMON_EOF'
@@ -365,7 +366,7 @@ NC_PYSYSMON_EOF
 set_app_port() {   # id workdir port
     case "$1" in
         sysmon) set_sysmon_port "$2/System-Monitor-MQTT-MK1.json" "$3" ;;
-        solar|bosch|energie) set_sysmon_port "$2/config.json" "$3" ;;
+        solar|bosch|energie|wallbox) set_sysmon_port "$2/config.json" "$3" ;;
         netzwerkplan|rohrleitung|kabelmanager|ablaufplan) set_json_port "$2/config.json" "$3" ;;
         overwatch) set_yaml_port "$2/config.yaml" "$3" ;;
     esac
@@ -1568,7 +1569,7 @@ cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 import base64, hashlib, hmac, json, os, platform, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "2.2.1"
+NC_VERSION = "2.2.2"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"
@@ -2126,7 +2127,7 @@ let busy=false;
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e;}
 let last=null,openId=null,helpOpen=false,openSig='',offOpen=false;
 const GROUPS=[
-  ['IoT / SmartHome',['mosquitto','flow','dashboard','makro','diagram','kachel','klingel','sentinel','homekit','solar','matter','hmip','bosch','energie','siemens']],
+  ['IoT / SmartHome',['mosquitto','flow','dashboard','makro','diagram','kachel','klingel','sentinel','homekit','solar','matter','hmip','bosch','energie','siemens','wallbox']],
   ['Planungs Tools',['netzwerkplan','rohrleitung','kabelmanager','ablaufplan']],
   ['Werkstatt',['bambu']],
   ['Sonstiges',['overwatch','outfit','chat','sysmon']]];
@@ -2144,6 +2145,7 @@ const GEN={
  hmip:['#16a34a','<path d="M5 9a10 10 0 0 1 14 0M8 12.5a6 6 0 0 1 8 0"/><circle cx="12" cy="16" r="1.2"/><path d="M12 17.5V21"/>'],
  bosch:['#dc2626','<path d="M12 3c3 4 5 6.5 5 9.5a5 5 0 0 1-10 0C7 9.5 9 7 12 3z"/><path d="M10 13.5a2 2 0 0 0 4 0"/>'],
  energie:['#f59e0b','<path d="M13 2L5 13.5h6L10 22l9-12h-6z"/>'],
+ wallbox:['#16a34a','<rect x="6" y="3" width="12" height="13" rx="2"/><path d="M13 6l-2 3h3l-2 3"/><path d="M12 16v2.5a2 2 0 0 0 2 2h1.5"/>'],
  siemens:['#0e7490','<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 7h8"/>'],
  sentinel:['#0f766e','<path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><circle cx="12" cy="11" r="2.5"/>'],
  sysmon:['#475569','<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/><path d="M9 13l2-2 2 2 2-3"/>'],
