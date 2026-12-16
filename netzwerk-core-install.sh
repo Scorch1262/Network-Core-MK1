@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v2.1.0 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
+#  Netzwerk-Core Installer v2.1.1 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
 #  Ubuntu/Debian (als root):    sudo sh netzwerk-core-install.sh
@@ -1346,7 +1346,7 @@ cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 import base64, hashlib, hmac, json, os, platform, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "2.1.0"
+NC_VERSION = "2.1.1"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"
@@ -1550,6 +1550,12 @@ def app_status(a):
                 moved = json.load(open(mf, encoding="utf-8"))
             except (OSError, ValueError):
                 moved = None
+            if moved is not None and not moved.get("forward"):
+                moved = None        # ohne Weiterleitung keine Beziehung zum neuen System
+                try:
+                    os.remove(mf)
+                except OSError:
+                    pass
     if moved is None and not installed:
         # Weiterleitung laeuft, aber der Merkzettel fehlt (z. B. nach einer Uebernahme): aus dem Weiterleitungsdienst herstellen
         fw = read(os.path.join(BASE, "run", "fwd-" + a["id"] + ".sh"), 2000)
@@ -1570,6 +1576,12 @@ def app_status(a):
                 received = json.load(open(rf, encoding="utf-8"))
             except (OSError, ValueError):
                 received = None
+            if received is not None and not received.get("forward"):
+                received = None     # ohne Weiterleitung keine Beziehung zum frueheren System
+                try:
+                    os.remove(rf)
+                except OSError:
+                    pass
     return dict(id=a["id"], name=a["name"], desc=a["desc"], port=a["port"], received=received,
                 open_port=OPEN_PORT.get(a["id"], a["port"]), web=True, manage=True, installed=installed,
                 up=port_up(a["port"]) if installed else False,
@@ -3120,11 +3132,16 @@ def do_move(aid, host, forward):
             subprocess.run(["/bin/sh", UNINSTALL, aid, "keep"], stdout=f, stderr=subprocess.STDOUT, timeout=300)
         ports = FWD_PORTS.get(aid)
         spec = ["%d:%d" % (p, p) for p in ports] if ports else ["%d:%d" % (app["port"], tport)]
-        os.makedirs(MOVED_DIR, exist_ok=True)
-        with open(os.path.join(MOVED_DIR, aid + ".json"), "w", encoding="utf-8") as f:
-            json.dump(dict(name=peer.get("name") or host, host=host, port=tport, forward=bool(forward),
-                           ts=time.strftime("%Y-%m-%d %H:%M")), f)
+        # Ohne Weiterleitung bleibt keinerlei Beziehung zum frueheren System (kein Merkzettel, keine Kachel)
+        try:
+            os.remove(os.path.join(MOVED_DIR, aid + ".json"))
+        except OSError:
+            pass
         if forward:
+            os.makedirs(MOVED_DIR, exist_ok=True)
+            with open(os.path.join(MOVED_DIR, aid + ".json"), "w", encoding="utf-8") as f:
+                json.dump(dict(name=peer.get("name") or host, host=host, port=tport, forward=True,
+                               ts=time.strftime("%Y-%m-%d %H:%M")), f)
             mlog("Richte Weiterleitung ein (bisherige Adresse bleibt nutzbar) ...")
             with open(LOG, "a") as f:
                 subprocess.run(["/bin/sh", FWD, "add", aid, host] + spec, stdout=f, stderr=subprocess.STDOUT, timeout=60)
@@ -3190,7 +3207,7 @@ def recv_job(job, aid, tmp, origin=None):
             if port_up(port):
                 ok = True
                 break
-        if origin:
+        if origin and origin.get("forward"):
             try:
                 os.makedirs(RECV_DIR, exist_ok=True)
                 with open(os.path.join(RECV_DIR, aid + ".json"), "w", encoding="utf-8") as f:

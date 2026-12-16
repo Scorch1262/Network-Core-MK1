@@ -1,6 +1,6 @@
 # Network-Core-MK1
 
-Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.1.0**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
+Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.1.1**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
 
 ![Oberfläche des Netzwerk-Core](docs/oberflaeche.png)
 
@@ -104,7 +104,7 @@ Läuft der Netzwerk-Core auf mehreren Systemen (ARM und Intel gemischt, OpenWrt 
 
 ![Verknüpfungs-Ansicht](docs/verknuepfungen.png)
 
-**Markierungen:** Ein verschobener Dienst bleibt auf dem Ursprungssystem sichtbar – mit gestricheltem violettem Rahmen und dem Hinweis *⇄ weitergeleitet an …* (bzw. *→ läuft auf …*, wenn ohne Weiterleitung), samt Zieladresse und Datum. Dort gibt es *Öffnen*, *Eintrag entfernen* (löscht Hinweis und Weiterleitung) und *Hier installieren*. Auf dem Zielsystem erscheint der Dienst als ganz normale Kachel, trägt aber den türkisen Hinweis *↩ übernommen von …* mit Herkunftssystem und – falls eingerichtet – dem Vermerk, dass dort eine Weiterleitung auf ihn läuft.
+**Beziehung nach dem Verschieben:** Ohne Weiterleitung ist der Dienst danach ein ganz normaler Dienst des Zielsystems – auf dem Ursprungssystem bleiben weder Kachel noch Hinweis oder Linie in der Verknüpfungs-Ansicht zurück, und auf dem Zielsystem gibt es keine Herkunftsmarkierung. Nur wenn *Bisherige Adresse beibehalten* aktiviert wurde, besteht eine Beziehung: Auf dem Ursprungssystem bleibt der Dienst sichtbar – mit gestricheltem violettem Rahmen und dem Hinweis *⇄ weitergeleitet an …*, samt Zieladresse und Datum. Dort gibt es *Öffnen*, *Eintrag entfernen* (löscht Hinweis und Weiterleitung) und *Hier installieren*. Auf dem Zielsystem trägt die Kachel den türkisen Hinweis *↩ übernommen von …* mit Herkunftssystem und dem Vermerk, dass dort eine Weiterleitung auf sie läuft. In der Verknüpfungs-Ansicht verbindet dann eine violette Linie beide.
 
 ![Ursprungssystem mit Weiterleitung](docs/weiterleitung-quelle.png)
 
