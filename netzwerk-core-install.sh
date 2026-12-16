@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v2.0.2 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
+#  Netzwerk-Core Installer v2.1.0 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
 #  Ubuntu/Debian (als root):    sudo sh netzwerk-core-install.sh
@@ -1346,7 +1346,7 @@ cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 import base64, hashlib, hmac, json, os, platform, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "2.0.2"
+NC_VERSION = "2.1.0"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"
@@ -1823,6 +1823,12 @@ main{padding:22px;max-width:1200px;margin:0 auto}
 .logo svg{width:22px;height:22px}
 .logo.own{background:#fff;padding:3px;box-sizing:border-box}
 .logo img{width:100%;height:100%;object-fit:contain}
+#mbox:has(.topo){max-width:1120px}
+.topo{width:100%;height:auto;display:block;margin:8px 0}.topo text{font:12px -apple-system,system-ui,sans-serif;fill:var(--txt)}
+.topo .mut{fill:var(--mut);font-size:11px}.topo .bx{fill:var(--card);stroke:var(--line);stroke-width:1.5}
+.topo .hd{font-weight:600;font-size:13px}.topo .rw{fill:transparent;cursor:default}.topo .rw:hover{fill:rgba(59,130,246,.12)}
+.topo path{fill:none;transition:opacity .15s}.topo .dim{opacity:.12}
+.tleg{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--mut);margin:0 0 10px}.tleg i{display:inline-block;width:22px;height:0;border-top:3px solid;vertical-align:middle;margin-right:6px}
 #mbox h2{display:flex;align-items:center;gap:12px}
 .dot.up{background:var(--ok)}.dot.down{background:var(--bad)}.dot.stop{background:#64748b}.dot.fwd{background:#7c3aed}.bdg{margin:-4px 0 8px}
 .badge.gr{background:#475569;color:#fff}.badge.pu{background:#7c3aed;color:#fff}.badge.tl{background:#0e7490;color:#fff}
@@ -2166,6 +2172,79 @@ function renderMove(m){
   box.append(t);
   if(m.status!=='running'){const ok=el('button','sec','OK');ok.onclick=async()=>{await fetch('/api/move/ack',{method:'POST'});load();};box.append(ok);}
 }
+function drawTopo(host,t){
+  const NS='http://www.w3.org/2000/svg',W=250,RH=26,HH=48,GX=110,GY=36,PAD=14;
+  const servers=[Object.assign({self:true},t.self)];
+  t.peers.forEach(q=>{const x=q.topo?Object.assign({},q.topo,{online:true}):{name:q.name,arch:q.arch,os:q.os,version:q.version,ips:[],apps:[],online:false};
+    x.hostaddr=q.host;x.name=x.name||q.name;servers.push(x);});
+  servers[0].online=true;servers[0].hostaddr=location.hostname;
+  const lc=h=>(h||'').toLowerCase();
+  const ownerOf=(si,h)=>{h=lc(h);const S=servers[si];
+    if(!h||['localhost','127.0.0.1','::1','0.0.0.0'].includes(h))return si;
+    for(let i=0;i<servers.length;i++){const v=servers[i];
+      if(lc(v.name)===h||lc(v.hostaddr)===h||(v.ips||[]).map(lc).includes(h)||lc(v.name).split('.')[0]===h.split('.')[0]&&h.indexOf('.')<0)return i;}
+    return -1;};
+  // externe Broker
+  const ext=[];
+  servers.forEach((S,si)=>S.apps.forEach(a=>(a.mqtt||[]).forEach(h=>{if(ownerOf(si,h)<0&&!ext.includes(h))ext.push(h);})));
+  const boxes=servers.map(S=>({title:S.name,sub:(S.self?'dieses System · ':'')+(S.arch||'')+(S.os?' · '+S.os:'')+(S.online?'':' · nicht erreichbar'),rows:S.apps.map(a=>({a})),online:S.online,self:!!S.self}));
+  if(ext.length)boxes.push({title:'Externe Broker',sub:'nicht im Netzwerk-Core',rows:ext.map(h=>({ext:h})),online:true,ext:true});
+  const cols=Math.min(boxes.length,3),colx=i=>PAD+(i%cols)*(W+GX);
+  const rowsN=Math.ceil(boxes.length/cols),rowH=[];
+  boxes.forEach((b,i)=>{b.h=HH+Math.max(1,b.rows.length)*RH+10;const r=Math.floor(i/cols);rowH[r]=Math.max(rowH[r]||0,b.h);});
+  const rowY=[];let y=PAD;for(let r=0;r<rowsN;r++){rowY[r]=y;y+=rowH[r]+GY;}
+  boxes.forEach((b,i)=>{b.x=colx(i);b.y=rowY[Math.floor(i/cols)];});
+  const Wd=PAD*2+cols*W+(cols-1)*GX,Ht=y-GY+PAD;
+  const svg=document.createElementNS(NS,'svg');svg.setAttribute('viewBox','0 0 '+Wd+' '+Ht);svg.setAttribute('class','topo');
+  const mk=(n,at,txt,par)=>{const e=document.createElementNS(NS,n);for(const k in at)e.setAttribute(k,at[k]);if(txt!=null)e.textContent=txt;(par||svg).append(e);return e;};
+  const lines=mk('g',{}),nodes=mk('g',{});
+  const anchor={};   // "si:id" -> {b,y}
+  boxes.forEach((b,i)=>{
+    mk('rect',{x:b.x,y:b.y,width:W,height:b.h,rx:12,class:'bx',style:b.online?'':'opacity:.55'},null,nodes);
+    mk('circle',{cx:b.x+16,cy:b.y+20,r:5,fill:b.ext?'#f59e0b':(b.online?'#22c55e':'#ef4444')},null,nodes);
+    mk('text',{x:b.x+28,y:b.y+24,class:'hd'},b.title,nodes);
+    mk('text',{x:b.x+16,y:b.y+41,class:'mut'},b.sub,nodes);
+    b.rows.forEach((r,j)=>{
+      const cy=b.y+HH+j*RH+RH/2,a=r.a;
+      const g=mk('g',{'data-k':i+':'+(a?a.id:'x:'+r.ext)},null,nodes);
+      mk('rect',{x:b.x+4,y:cy-RH/2+1,width:W-8,height:RH-2,rx:6,class:'rw'},null,g);
+      const moved=a&&!a.installed&&a.moved;
+      const col=r.ext?'#f59e0b':moved?'#7c3aed':a.stopped?'#64748b':a.up?'#22c55e':'#ef4444';
+      mk('circle',{cx:b.x+18,cy:cy,r:4.5,fill:col},null,g);
+      mk('text',{x:b.x+30,y:cy+4},r.ext?r.ext:a.name,g);
+      mk('text',{x:b.x+W-12,y:cy+4,class:'mut','text-anchor':'end'},r.ext?'MQTT':(moved?'→ '+a.moved.name:(a.received?'↩ '+a.received:(a.stopped?'gestoppt':':'+a.port))),g);
+      anchor[i+':'+(a?a.id:'x:'+r.ext)]={b:i,cy:cy,moved:moved};
+    });
+  });
+  const link=(ka,kb,col,dash,tag,w)=>{
+    const A=anchor[ka],B=anchor[kb];if(!A||!B)return;const ba=boxes[A.b],bb=boxes[B.b];let d;
+    if(A.b===B.b){const x=ba.x+W-4,o=22+Math.abs(A.cy-B.cy)/10;d='M'+x+' '+A.cy+' C'+(x+o)+' '+A.cy+' '+(x+o)+' '+B.cy+' '+x+' '+B.cy;}
+    else{const right=bb.x>ba.x,left=bb.x<ba.x;
+      if(right||left){const xa=right?ba.x+W:ba.x,xb=right?bb.x:bb.x+W,m=(xa+xb)/2;d='M'+xa+' '+A.cy+' C'+m+' '+A.cy+' '+m+' '+B.cy+' '+xb+' '+B.cy;}
+      else{const xa=ba.x+W,m=xa+40;d='M'+xa+' '+A.cy+' C'+m+' '+A.cy+' '+m+' '+B.cy+' '+(bb.x+W)+' '+B.cy;}}
+    const e=mk('path',{d:d,stroke:col,'stroke-width':w||1.8,'stroke-dasharray':dash||'',opacity:.9,'data-l':ka+' '+kb},null,lines);return e;};
+  // Server-Verknüpfungen (gekoppelt)
+  boxes.forEach((b,i)=>{if(i>0&&i<servers.length){const a=boxes[0],c=b;let d;
+    const right=c.x>a.x,left=c.x<a.x;
+    if(right||left){const xa=right?a.x+W:a.x,xb=right?c.x:c.x+W,m=(xa+xb)/2,ya=a.y+20,yb=c.y+20;d='M'+xa+' '+ya+' C'+m+' '+ya+' '+m+' '+yb+' '+xb+' '+yb;}
+    else{const xa=a.x+W/2,ya=a.y+(c.y>a.y?a.h:0),yb=c.y+(c.y>a.y?0:c.h);d='M'+xa+' '+ya+' L'+xa+' '+yb;}
+    mk('path',{d:d,stroke:'#06b6d4','stroke-width':3,'data-l':'srv'+i},null,lines);}});
+  // Dienst-Verknüpfungen
+  servers.forEach((S,si)=>S.apps.forEach(a=>{
+    (a.mqtt||[]).forEach(h=>{const o=ownerOf(si,h);
+      if(o>=0)link(si+':'+a.id,o+':mosquitto','#f59e0b','',a.id);
+      else link(si+':'+a.id,(boxes.length-1)+':x:'+h,'#f59e0b','4 3',a.id);});
+    if(!a.installed&&a.moved){servers.forEach((T,ti)=>{if(ti!==si&&T.apps.some(x=>x.id===a.id&&x.installed))link(si+':'+a.id,ti+':'+a.id,'#7c3aed','6 4',a.id,2.4);});}
+  }));
+  // Hover: zugehörige Linien hervorheben
+  svg.querySelectorAll('g[data-k]').forEach(g=>{
+    g.addEventListener('mouseenter',()=>{const k=g.getAttribute('data-k');lines.querySelectorAll('path').forEach(p=>{const l=(p.getAttribute('data-l')||'').split(' ');p.classList.toggle('dim',!l.includes(k));});});
+    g.addEventListener('mouseleave',()=>lines.querySelectorAll('path').forEach(p=>p.classList.remove('dim')));});
+  const leg=el('div','tleg');
+  leg.innerHTML='<span><i style="border-color:#06b6d4"></i>Systeme gekoppelt</span><span><i style="border-color:#f59e0b"></i>Dienst nutzt MQTT-Broker</span><span><i style="border-color:#7c3aed;border-top-style:dashed"></i>Dienst verschoben / weitergeleitet</span>';
+  host.replaceChildren(leg,svg);
+  if(!t.peers.length){host.append(el('p','desc','Noch kein weiteres System gekoppelt – es wird nur dieses System gezeigt.'));}
+}
 async function peersModal(){
   const b=$('#mbox');b.replaceChildren(el('h2',null,'Gekoppelte Systeme'));
   helpOpen=true;$('#modal').hidden=false;
@@ -2177,6 +2256,9 @@ async function peersModal(){
   b.append(el('p','desc','Mit mehreren Netzwerk-Core-Systemen (ARM und Intel gemischt) lassen sich Dienste von einem auf ein anderes System verschieben. Dazu beide Systeme einmal koppeln: auf dem anderen System den Kopplungscode ablesen und hier mit seiner IP eintragen.'));
   let p;
   try{p=await (await fetch('/api/peers')).json();}catch(e){b.append(el('p','desc','Fehler beim Laden'));return;}
+  b.append(el('h4',null,'Verknüpfungen'));
+  const tw=el('div');b.append(tw);
+  fetch('/api/topology').then(r=>r.json()).then(t=>drawTopo(tw,t)).catch(()=>{tw.append(el('p','desc','Ansicht konnte nicht geladen werden.'));});
   b.append(el('h4',null,'Dieses System'));
   b.append(el('p','desc',p.name+' · '+(p.arch||'')+' · Netzwerk-Core '+p.version));
   b.append(el('div','desc','Kopplungscode dieses Systems (zum Eintragen auf dem anderen System):'));
@@ -2814,8 +2896,95 @@ def peer_call(peer, method, path, body=None, headers=None, timeout=20, token=Non
     return r.status, j
 
 
+def local_ips():
+    ips = set()
+    try:
+        so = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        so.connect(("192.0.2.1", 9))
+        ips.add(so.getsockname()[0])
+        so.close()
+    except Exception:
+        pass
+    try:
+        ips.add(socket.gethostbyname(socket.gethostname()))
+    except Exception:
+        pass
+    return sorted(i for i in ips if i and not i.startswith("127."))
+
+
+_HOSTKEYS = ("host", "broker", "server", "addr", "ip", "url")
+
+
+def app_mqtt_hosts(aid):
+    """MQTT-Broker-Adressen aus den JSON-Konfigdateien eines Dienstes (nur Felder unter mqtt/broker)."""
+    base = os.path.join(APPS_DIR, aid)
+    dirs = [base, os.path.join(base, "data")]
+    wd = read(os.path.join(base, ".nc_workdir"), 500)
+    if wd:
+        dirs += [wd, os.path.join(wd, "data")]
+    out = set()
+
+    def host_of(v):
+        v = v.strip()
+        if "://" in v:
+            v = v.split("://", 1)[1]
+        v = v.split("/", 1)[0].split(":", 1)[0].strip()
+        return v if re.match(r"^[A-Za-z0-9._-]{1,80}$", v) else ""
+
+    def walk(o, key, inm, depth):
+        if depth > 6:
+            return
+        if isinstance(o, dict):
+            for k, v in o.items():
+                kk = str(k).lower()
+                walk(v, kk, inm or "mqtt" in kk or "broker" in kk, depth + 1)
+        elif isinstance(o, list):
+            for v in o[:50]:
+                walk(v, key, inm, depth + 1)
+        elif isinstance(o, str) and inm and any(h in key for h in _HOSTKEYS):
+            h = host_of(o)
+            if h:
+                out.add(h)
+
+    seen = set()
+    for d in dirs:
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for n in names:
+            fp = os.path.join(d, n)
+            if not n.endswith(".json") or n in ("package.json", "package-lock.json") or fp in seen:
+                continue
+            seen.add(fp)
+            try:
+                if os.path.getsize(fp) > 300000:
+                    continue
+                walk(json.load(open(fp, encoding="utf-8")), "", False, 0)
+            except (OSError, ValueError):
+                pass
+    return sorted(out)[:6]
+
+
+def topo_local():
+    apps = [dict(id="mosquitto", name="Mosquitto Broker", port=1883, up=port_up(1883), stopped=False, installed=True,
+                 moved=None, mqtt=[])]
+    for a in load_apps():
+        try:
+            st = app_status(a)
+        except Exception:
+            continue
+        if not (st.get("installed") or st.get("moved")):
+            continue
+        apps.append(dict(id=a["id"], name=a["name"], port=st.get("open_port") or a["port"], up=bool(st.get("up")),
+                         stopped=bool(st.get("stopped")), installed=bool(st.get("installed")), moved=st.get("moved"),
+                         received=(st.get("received") or {}).get("name", ""),
+                         mqtt=app_mqtt_hosts(a["id"]) if st.get("installed") else []))
+    return dict(name=sys_name(), arch=platform.machine(), os=os_kind(), version=NC_VERSION, ips=local_ips(), apps=apps)
+
+
 def peer_info_local():
-    return dict(ok=True, name=sys_name(), version=NC_VERSION, arch=platform.machine(), os=os_kind(),
+    return dict(ok=True, name=sys_name(), version=NC_VERSION, arch=platform.machine(), os=os_kind(), topo=topo_local(),
                 apps=[dict(id=a["id"], installed=os.path.exists(os.path.join(APPS_DIR, a["id"], ".nc_ok")),
                            port=a["port"]) for a in load_apps()])
 
@@ -2834,7 +3003,7 @@ def peers_overview():
             st, j = peer_call(p, "GET", "/api/peer/info", timeout=2.5)
             if st == 200 and j.get("ok"):
                 d.update(online=True, name=j.get("name") or d["name"], version=j.get("version", ""),
-                         arch=j.get("arch", ""), os=j.get("os", ""))
+                         arch=j.get("arch", ""), os=j.get("os", ""), topo=j.get("topo"))
         except Exception:
             pass
         out[i] = d
@@ -3191,8 +3360,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._peer_get(path)
         if not self._guard():
             return
-        if path in ("/api/backup", "/api/help", "/api/peers") and not self._need_pw():
+        if path in ("/api/backup", "/api/help", "/api/peers", "/api/topology") and not self._need_pw():
             return
+        if path == "/api/topology":
+            return self._send(200, json.dumps(dict(self=topo_local(), peers=peers_overview())))
         if path == "/api/peers":
             return self._send(200, json.dumps(dict(name=sys_name(), arch=platform.machine(), os=os_kind(),
                                                    version=NC_VERSION, code=my_token(), peers=peers_overview())))

@@ -1,6 +1,6 @@
 # Network-Core-MK1
 
-Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.0.2**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
+Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.1.0**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
 
 ![Oberfläche des Netzwerk-Core](docs/oberflaeche.png)
 
@@ -99,6 +99,10 @@ Läuft der Netzwerk-Core auf mehreren Systemen (ARM und Intel gemischt, OpenWrt 
 1. **Koppeln:** Auf beiden Systemen ein Passwort setzen. Button *🔗 Systeme*: Dort steht der Kopplungscode des Systems. Auf dem anderen System IP, Port (Standard 8090) und diesen Code eintragen und *Koppeln* drücken; die Kopplung gilt danach in beide Richtungen. Der Code ist nur mit Passwort sichtbar.
 2. **Verschieben:** Im Einstellungsfenster des Dienstes den Abschnitt *Auf anderes System verschieben* öffnen, Zielsystem wählen und bestätigen. Ablauf: Zielsystem prüfen → Dienst hier anhalten → Einstellungen und Daten (inkl. Bilder/Videos) packen → übertragen → auf dem Ziel aus GitHub installieren (passend zu ARM/Intel) und Daten einspielen → Dienst hier deinstallieren. Schlägt etwas vor der Übergabe fehl, startet der Dienst auf dem Ursprungssystem wieder. Auf dem Ursprungssystem bleibt ein Hinweis mit Link zum neuen Ort (*Eintrag entfernen* löscht ihn).
 3. **Alte Adresse behalten (optional):** *Bisherige Adresse beibehalten* richtet auf dem Ursprungssystem eine TCP-Weiterleitung auf denselben Port(s) ein (beim Klingelbildschirm 8081–8083). Bookmarks und Verweise auf die alte IP funktionieren weiter; Dienst `nc-fwd-<id>`.
+
+**Verknüpfungs-Ansicht:** Im Fenster *🔗 Systeme* zeigt der Abschnitt *Verknüpfungen* alle gekoppelten Server als Kästen, darin die Dienste (grün = läuft, grau = gestoppt, rot = antwortet nicht, violett = verschoben). Linien zeigen die Zusammenhänge: **türkis** = Systeme sind gekoppelt, **orange** = ein Dienst nutzt einen MQTT-Broker (gestrichelt, wenn der Broker außerhalb des Netzwerk-Core liegt), **violett gestrichelt** = Dienst wurde auf ein anderes System verschoben bzw. wird dorthin weitergeleitet. Fährt man mit der Maus über einen Dienst, werden nur seine Linien hervorgehoben. Die Broker-Adressen liest der Netzwerk-Core aus den JSON-Konfigdateien der Dienste (Felder unter `mqtt`/`broker`); „localhost“ zählt als Broker des jeweiligen Systems selbst.
+
+![Verknüpfungs-Ansicht](docs/verknuepfungen.png)
 
 **Markierungen:** Ein verschobener Dienst bleibt auf dem Ursprungssystem sichtbar – mit gestricheltem violettem Rahmen und dem Hinweis *⇄ weitergeleitet an …* (bzw. *→ läuft auf …*, wenn ohne Weiterleitung), samt Zieladresse und Datum. Dort gibt es *Öffnen*, *Eintrag entfernen* (löscht Hinweis und Weiterleitung) und *Hier installieren*. Auf dem Zielsystem erscheint der Dienst als ganz normale Kachel, trägt aber den türkisen Hinweis *↩ übernommen von …* mit Herkunftssystem und – falls eingerichtet – dem Vermerk, dass dort eine Weiterleitung auf ihn läuft.
 
