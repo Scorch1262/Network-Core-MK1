@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v2.2.2 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
+#  Netzwerk-Core Installer v2.2.3 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
 #  Ubuntu/Debian (als root):    sudo sh netzwerk-core-install.sh
@@ -75,6 +75,8 @@ bosch|Bosch-WP-Dashboard|Bosch-WP-Dashboard-MK1|8084|app.py|||Bosch-Waermepumpe 
 energie|Energie-Dashboard|Energie-Dashboard-MK2|8100|app.py|||Energie: Waermepumpe, Solar und Stromzaehler auf Webseite und MQTT
 siemens|Siemens-Dashboard|Siemens-Dashboard-MK1|8105|app.py|||Siemens-Geschirrspueler und Induktionskochfeld lokal auslesen (braucht Python 3.13)|--port 8105 --host 0.0.0.0 --kein-browser
 wallbox|Huawei-Wallbox-Dashboard|Huawei-Wallbox-Dashboard-MK1|8106|app.py|||Huawei-Wallbox (11 kW) auf Webseite und MQTT auslesen
+skoda|Skoda-Dashboard|Skoda-Dashboard-MK1|8110|app.py|||Skoda (z. B. Epiq): Fahrzeugdaten ueber die MySkoda-API auf Webseite und MQTT|--port 8110 --host 0.0.0.0 --kein-browser
+cupra|Cupra-Dashboard|Cupra-Dashboard-MK1|8112|app.py|||Cupra (z. B. Raval): Fahrzeugdaten ueber das EU-Data-Act-Portal auf Webseite und MQTT|--port 8112 --host 0.0.0.0 --kein-browser
 sysmon|System-Monitor MQTT|System-Monitor-MQTT-MK1|8096|main.py|||Systemwerte (CPU, RAM, Temperaturen, Lueftung) des Routers per MQTT senden|--service
 kachel|MQTT Kachel-Dashboard|MQTT-Kachel-Dashboard-MK1|8085|app.py|||MQTT-Topics als Kacheln mit Symbolen und Schwellwerten|
 klingel|Klingelbildschirm|MQTT-Klingelbildschirm-MK3|8081|@install.sh|||Klingel-Dashboard mit Kamerabild und Tueroeffner (Einrichtung: Port 8083)|
@@ -1569,7 +1571,7 @@ cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 import base64, hashlib, hmac, json, os, platform, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "2.2.2"
+NC_VERSION = "2.2.3"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"
@@ -2127,7 +2129,7 @@ let busy=false;
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e;}
 let last=null,openId=null,helpOpen=false,openSig='',offOpen=false;
 const GROUPS=[
-  ['IoT / SmartHome',['mosquitto','flow','dashboard','makro','diagram','kachel','klingel','sentinel','homekit','solar','matter','hmip','bosch','energie','siemens','wallbox']],
+  ['IoT / SmartHome',['mosquitto','flow','dashboard','makro','diagram','kachel','klingel','sentinel','homekit','solar','matter','hmip','bosch','energie','siemens','wallbox','skoda','cupra']],
   ['Planungs Tools',['netzwerkplan','rohrleitung','kabelmanager','ablaufplan']],
   ['Werkstatt',['bambu']],
   ['Sonstiges',['overwatch','outfit','chat','sysmon']]];
@@ -2145,6 +2147,8 @@ const GEN={
  hmip:['#16a34a','<path d="M5 9a10 10 0 0 1 14 0M8 12.5a6 6 0 0 1 8 0"/><circle cx="12" cy="16" r="1.2"/><path d="M12 17.5V21"/>'],
  bosch:['#dc2626','<path d="M12 3c3 4 5 6.5 5 9.5a5 5 0 0 1-10 0C7 9.5 9 7 12 3z"/><path d="M10 13.5a2 2 0 0 0 4 0"/>'],
  energie:['#f59e0b','<path d="M13 2L5 13.5h6L10 22l9-12h-6z"/>'],
+ skoda:['#16a34a','<path d="M4 15v-3l2-4h12l2 4v3"/><path d="M4 15h16v2H4z"/><circle cx="8" cy="17.5" r="1.3"/><circle cx="16" cy="17.5" r="1.3"/>'],
+ cupra:['#b45309','<path d="M4 15v-3l2-4h12l2 4v3"/><path d="M4 15h16v2H4z"/><circle cx="8" cy="17.5" r="1.3"/><circle cx="16" cy="17.5" r="1.3"/>'],
  wallbox:['#16a34a','<rect x="6" y="3" width="12" height="13" rx="2"/><path d="M13 6l-2 3h3l-2 3"/><path d="M12 16v2.5a2 2 0 0 0 2 2h1.5"/>'],
  siemens:['#0e7490','<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 7h8"/>'],
  sentinel:['#0f766e','<path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><circle cx="12" cy="11" r="2.5"/>'],
@@ -3155,10 +3159,10 @@ _HOSTKEYS = ("host", "broker", "server", "addr", "ip", "url")
 def app_mqtt_hosts(aid):
     """MQTT-Broker-Adressen aus den JSON-Konfigdateien eines Dienstes (nur Felder unter mqtt/broker)."""
     base = os.path.join(APPS_DIR, aid)
-    dirs = [base, os.path.join(base, "data")]
+    dirs = [base, os.path.join(base, "data"), os.path.join(base, "daten")]
     wd = read(os.path.join(base, ".nc_workdir"), 500)
     if wd:
-        dirs += [wd, os.path.join(wd, "data")]
+        dirs += [wd, os.path.join(wd, "data"), os.path.join(wd, "daten")]
     out = set()
 
     def host_of(v):
@@ -3197,7 +3201,7 @@ def app_mqtt_hosts(aid):
             try:
                 if os.path.getsize(fp) > 300000:
                     continue
-                walk(json.load(open(fp, encoding="utf-8")), "", False, 0)
+                walk(json.load(open(fp, encoding="utf-8")), "", "mqtt" in n.lower(), 0)
             except (OSError, ValueError):
                 pass
     return sorted(out)[:6]

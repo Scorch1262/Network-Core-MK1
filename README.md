@@ -1,13 +1,13 @@
 # Network-Core-MK1
 
-Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.2.2**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
+Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.2.3**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
 
 ![Oberfläche des Netzwerk-Core](docs/oberflaeche.png)
 
 ## Was wird installiert?
 
 - `nano`, `mosquitto` (MQTT-Broker, Port 1883)
-- bis zu 24 Anwendungen aus GitHub (Katalog), jeweils mit Autostart – **nur die, die du installierst** (siehe unten)
+- bis zu 26 Anwendungen aus GitHub (Katalog), jeweils mit Autostart – **nur die, die du installierst** (siehe unten)
 - die Statusseite **Netzwerk-Core** auf Port **8090**
 
 | Anwendung | Port |
@@ -28,6 +28,8 @@ Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/De
 | Sentinel MK2 (Bewegungserkennung, braucht numpy und ffmpeg; Port 8101, weil 8098 die Matter-Bridge nutzt) | 8101 |
 | Siemens-Dashboard (Geschirrspüler und Induktionskochfeld, braucht Python 3.13, siehe unten) | 8105 |
 | Huawei-Wallbox-Dashboard (11-kW-Wallbox, Modbus; optional OCPP auf Port 8887 – Port 8095 des Repos ist durch das Wetter-Outfit belegt, der Netzwerk-Core nutzt 8106) | 8106 |
+| Skoda-Dashboard (Fahrzeugdaten über die MyŠkoda-API, braucht Internet; Schlüssel und VIN in den Einstellungen) | 8110 |
+| Cupra-Dashboard (Fahrzeugdaten über das EU-Data-Act-Portal, braucht Internet; Zugangsdaten in den Einstellungen) | 8112 |
 | MQTT Kachel-Dashboard | 8085 |
 | Klingelbildschirm (MK3) | 8081 / 8082 (Anzeigen), 8083 (Einrichtung, Button *Öffnen*) |
 | Rohrleitungsplan | 8087 |
