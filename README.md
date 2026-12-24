@@ -1,13 +1,13 @@
 # Network-Core-MK1
 
-Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.2.3**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
+Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.2.4**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
 
 ![Oberfläche des Netzwerk-Core](docs/oberflaeche.png)
 
 ## Was wird installiert?
 
 - `nano`, `mosquitto` (MQTT-Broker, Port 1883)
-- bis zu 26 Anwendungen aus GitHub (Katalog), jeweils mit Autostart – **nur die, die du installierst** (siehe unten)
+- bis zu 27 Anwendungen aus GitHub (Katalog), jeweils mit Autostart – **nur die, die du installierst** (siehe unten)
 - die Statusseite **Netzwerk-Core** auf Port **8090**
 
 | Anwendung | Port |
@@ -30,6 +30,7 @@ Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/De
 | Huawei-Wallbox-Dashboard (11-kW-Wallbox, Modbus; optional OCPP auf Port 8887 – Port 8095 des Repos ist durch das Wetter-Outfit belegt, der Netzwerk-Core nutzt 8106) | 8106 |
 | Skoda-Dashboard (Fahrzeugdaten über die MyŠkoda-API, braucht Internet; Schlüssel und VIN in den Einstellungen) | 8110 |
 | Cupra-Dashboard (Fahrzeugdaten über das EU-Data-Act-Portal, braucht Internet; Zugangsdaten in den Einstellungen) | 8112 |
+| NAS-Dashboard (Ordner im Netzwerk freigeben, siehe unten; Dateizugriff über WebDAV auf Port 8121) | 8120 / 8121 |
 | MQTT Kachel-Dashboard | 8085 |
 | Klingelbildschirm (MK3) | 8081 / 8082 (Anzeigen), 8083 (Einrichtung, Button *Öffnen*) |
 | Rohrleitungsplan | 8087 |
@@ -83,6 +84,15 @@ Am Ende stellt das Skript den Router auf **Netzwerkteilnehmer ohne Routing** um:
 - DHCP-Server einschalten: Button auf der Statusseite oder `sh /root/Netzwerk-Core/bin/nc-network.sh dhcp-on`.
 - Umstellung überspringen: `NC_SKIP_NETWORK=1 sh netzwerk-core-install.sh`
 - Originalzustand wiederherstellen: `sh /root/Netzwerk-Core/bin/nc-network.sh restore`
+
+## NAS-Dashboard
+
+Gibt einzelne Ordner von angeschlossenen Datenlaufwerken im Netzwerk frei (eigene Benutzer, Rechte je Freigabe). Das Programm selbst ist für Windows geschrieben; der Netzwerk-Core startet es unter Linux mit einer eigenen Schicht (`bin/nc-nas.py`).
+
+- **Anmelden:** Seite auf Port 8120 öffnen. Das Erstkennwort steht nur auf dem System selbst: `cat /root/Netzwerk-Core/nas-kennwort.txt`. Nach dem Ändern des Kennworts wird die Datei gelöscht.
+- **Laufwerke:** Angeboten werden nur Datenträger, die unter `/mnt`, `/media`, `/run/media`, `/tmp/mountd`, `/srv` oder `/data` eingehängt sind (ext2/3/4, vfat, exFAT, NTFS, btrfs, XFS, F2FS, HFS+). Die Systempartition und ganze Laufwerke sind nicht freigebbar. Das Einhängen übernimmt das System, nicht das NAS-Dashboard.
+- **Zugriff auf die Dateien:** `http://<IP>:8121/<Freigabe>` (WebDAV).
+- **Grenzen:** Der Dienst läuft als root und überträgt unverschlüsselt (HTTP) – nur im eigenen Netz verwenden, keine Portweiterleitung. Beim Verschieben auf ein anderes System ziehen Benutzer und Freigaben mit, die Dateien nicht; die Freigaben werden erst aktiv, wenn das Laufwerk dort angesteckt ist.
 
 ## Siemens-Dashboard und Python 3.13
 

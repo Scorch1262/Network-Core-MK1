@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v2.2.3 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
+#  Netzwerk-Core Installer v2.2.4 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
 #  Ubuntu/Debian (als root):    sudo sh netzwerk-core-install.sh
@@ -77,6 +77,7 @@ siemens|Siemens-Dashboard|Siemens-Dashboard-MK1|8105|app.py|||Siemens-Geschirrsp
 wallbox|Huawei-Wallbox-Dashboard|Huawei-Wallbox-Dashboard-MK1|8106|app.py|||Huawei-Wallbox (11 kW) auf Webseite und MQTT auslesen
 skoda|Skoda-Dashboard|Skoda-Dashboard-MK1|8110|app.py|||Skoda (z. B. Epiq): Fahrzeugdaten ueber die MySkoda-API auf Webseite und MQTT|--port 8110 --host 0.0.0.0 --kein-browser
 cupra|Cupra-Dashboard|Cupra-Dashboard-MK1|8112|app.py|||Cupra (z. B. Raval): Fahrzeugdaten ueber das EU-Data-Act-Portal auf Webseite und MQTT|--port 8112 --host 0.0.0.0 --kein-browser
+nas|NAS-Dashboard|NAS-Dashboard-MK1|8120|app.py|||Ordner von Datenlaufwerken im Netzwerk freigeben (WebDAV Port 8121; Erstkennwort in /root/Netzwerk-Core/nas-kennwort.txt)|--port 8120 --dateiport 8121 --host 0.0.0.0 --kein-browser
 sysmon|System-Monitor MQTT|System-Monitor-MQTT-MK1|8096|main.py|||Systemwerte (CPU, RAM, Temperaturen, Lueftung) des Routers per MQTT senden|--service
 kachel|MQTT Kachel-Dashboard|MQTT-Kachel-Dashboard-MK1|8085|app.py|||MQTT-Topics als Kacheln mit Symbolen und Schwellwerten|
 klingel|Klingelbildschirm|MQTT-Klingelbildschirm-MK3|8081|@install.sh|||Klingel-Dashboard mit Kamerabild und Tueroeffner (Einrichtung: Port 8083)|
@@ -490,6 +491,10 @@ python_deps() {
     fi
     [ "$id" = "sysmon" ] && : > "$tmp/req.txt"    # requirements.txt gilt nur fuer Windows; unter Linux reicht python3
     [ "$id" = "sentinel" ] && python3 -c "import numpy" 2>/dev/null && : > "$tmp/req.txt"   # numpy kommt vom System
+    # NAS: zwei feste Unterpakete verlangen Python 3.10 - darunter waehlt pip passende selbst
+    if [ "$id" = nas ] && ! $PYBIN -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
+        grep -v -i -E '^(jaraco|more-itertools)' "$tmp/req.txt" > "$tmp/req.nas"; mv -f "$tmp/req.nas" "$tmp/req.txt"
+    fi
     if ! grep -q '[^[:space:]]' "$tmp/req.txt"; then
         mkdir -p "$appdir/.pylibs"     # nur Standardbibliothek noetig
         echo none > "$appdir/.nc_req"
@@ -802,6 +807,7 @@ deploy_app() {   # id
         error)   log "WARNUNG: Port in $workdir nicht aenderbar - bitte server.port = $port selbst eintragen" ;;
     esac
 
+    [ "$id" = nas ] && entry="$BASE/bin/nc-nas.py"    # Linux-Schicht startet die App
     ensure_pyshims
     adopted_retire "$id"
     # Startskript + Autostart (procd)
@@ -1571,7 +1577,7 @@ cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 import base64, hashlib, hmac, json, os, platform, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "2.2.3"
+NC_VERSION = "2.2.4"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"
@@ -2132,7 +2138,7 @@ const GROUPS=[
   ['IoT / SmartHome',['mosquitto','flow','dashboard','makro','diagram','kachel','klingel','sentinel','homekit','solar','matter','hmip','bosch','energie','siemens','wallbox','skoda','cupra']],
   ['Planungs Tools',['netzwerkplan','rohrleitung','kabelmanager','ablaufplan']],
   ['Werkstatt',['bambu']],
-  ['Sonstiges',['overwatch','outfit','chat','sysmon']]];
+  ['Sonstiges',['overwatch','outfit','chat','sysmon','nas']]];
 const GEN={
  mosquitto:['#7c3aed','<circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="1.8"/><circle cx="19" cy="6" r="1.8"/><circle cx="12" cy="20" r="1.8"/><path d="M6.4 7.2l4 3.4M17.6 7.2l-4 3.4M12 14.5v3.7"/>'],
  flow:['#2563eb','<rect x="3" y="4" width="7" height="5" rx="1.2"/><rect x="14" y="15" width="7" height="5" rx="1.2"/><path d="M6.5 9v4a2 2 0 0 0 2 2H13M11.5 13l2 2-2 2"/>'],
@@ -2152,6 +2158,7 @@ const GEN={
  wallbox:['#16a34a','<rect x="6" y="3" width="12" height="13" rx="2"/><path d="M13 6l-2 3h3l-2 3"/><path d="M12 16v2.5a2 2 0 0 0 2 2h1.5"/>'],
  siemens:['#0e7490','<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 7h8"/>'],
  sentinel:['#0f766e','<path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><circle cx="12" cy="11" r="2.5"/>'],
+ nas:['#0369a1','<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>'],
  sysmon:['#475569','<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/><path d="M9 13l2-2 2 2 2-3"/>'],
  netzwerkplan:['#059669','<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>'],
  rohrleitung:['#0369a1','<path d="M3 7h10a4 4 0 0 1 4 4v10"/><path d="M3 13h4a4 4 0 0 1 4 4v4"/>'],
@@ -3968,6 +3975,181 @@ NC_SHIM_CV_EOF
 cat > "$BASE/shims/curve25519-n/package.json" <<'NC_SHIM_CVP_EOF'
 {"name":"curve25519-n","version":"1.2.1-js","main":"index.js","dependencies":{"tweetnacl":"1.0.3"}}
 NC_SHIM_CVP_EOF
+
+# Linux-Schicht fuer das NAS-Dashboard
+cat > "$BASE/bin/nc-nas.py" <<'NC_NAS_EOF'
+# Netzwerk-Core: Linux-Schicht fuer das NAS-Dashboard-MK1 (das Programm selbst bleibt unveraendert).
+# Start im Programmordner der App. Freigebbar sind nur eingehaengte Datenlaufwerke, nie das System.
+import hashlib
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent.parent
+KENNWORT = BASE / "nas-kennwort.txt"
+sys.path.insert(0, os.getcwd())
+
+import app  # noqa: E402
+from nas.fehler import NasFehler  # noqa: E402
+from nas.kern import Nas  # noqa: E402
+
+ORTE = ("/mnt/", "/media/", "/run/media/", "/tmp/mountd/", "/srv/", "/data/")
+TYPEN = {"ext2", "ext3", "ext4", "vfat", "exfat", "ntfs", "ntfs3", "fuseblk", "btrfs", "xfs", "f2fs", "hfsplus"}
+
+
+def klartext(s):
+    for alt, neu in (("\\040", " "), ("\\011", "\t"), ("\\012", "\n"), ("\\134", "\\")):
+        s = s.replace(alt, neu)
+    return s
+
+
+def einhaengungen():
+    """[(Geraet, Einhaengepunkt, Dateisystem)] - nur Datenlaufwerke."""
+    system = set()
+    for p in ("/", "/overlay", "/rom", "/boot"):
+        try:
+            system.add(os.stat(p).st_dev)
+        except OSError:
+            pass
+    gefunden = {}
+    with open("/proc/mounts", encoding="utf-8", errors="replace") as f:
+        for zeile in f:
+            teile = zeile.split()
+            if len(teile) < 3:
+                continue
+            geraet, ort, art = klartext(teile[0]), klartext(teile[1]), teile[2]
+            gefunden.pop(ort, None)          # spaeter Eingehaengtes verdeckt Frueheres
+            if not geraet.startswith("/dev/") or art not in TYPEN or not (ort + "/").startswith(ORTE):
+                continue
+            try:
+                if os.stat(ort).st_dev in system:
+                    continue
+            except OSError:
+                continue
+            gefunden[ort] = (geraet, ort, art)
+    return list(gefunden.values())
+
+
+class Linux:
+    demo = False
+
+    def __init__(self):
+        self.merker = (0, {}, {})
+
+    def angaben(self):
+        """({Geraet: UUID}, {Geraet: Name}), kurz zwischengespeichert."""
+        zeit, uuids, namen = self.merker
+        if time.time() - zeit < 5:
+            return uuids, namen
+        uuids, namen = {}, {}
+        for ordner, ziel in (("/dev/disk/by-uuid", uuids), ("/dev/disk/by-label", namen)):
+            try:
+                for n in os.listdir(ordner):
+                    ziel[os.path.realpath(os.path.join(ordner, n))] = n.replace("\\x20", " ")
+            except OSError:
+                pass
+        if shutil.which("block"):            # OpenWrt
+            try:
+                aus = subprocess.run(["block", "info"], capture_output=True, text=True, timeout=10).stdout
+            except (OSError, subprocess.SubprocessError):
+                aus = ""
+            for zeile in aus.splitlines():
+                geraet, _, rest = zeile.partition(":")
+                for schluessel, ziel in (('UUID="', uuids), ('LABEL="', namen)):
+                    i = rest.find(" " + schluessel)
+                    if i >= 0:
+                        ziel[os.path.realpath(geraet)] = rest[i + 1 + len(schluessel):].split('"')[0]
+        self.merker = (time.time(), uuids, namen)
+        return uuids, namen
+
+    def _id(self, geraet, art):
+        uuid = self.angaben()[0].get(os.path.realpath(geraet))
+        return hashlib.sha1((uuid or f"{geraet} {art}").encode()).hexdigest()[:8].upper()
+
+    def laufwerke(self):
+        ergebnis = []
+        for geraet, ort, art in einhaengungen():
+            try:
+                platz = shutil.disk_usage(ort)
+            except OSError:
+                continue
+            ergebnis.append({
+                "wurzel": ort.rstrip("/") + "/", "kurz": ort, "id": self._id(geraet, art),
+                "name": self.angaben()[1].get(os.path.realpath(geraet)) or os.path.basename(ort),
+                "dateisystem": art, "art": "Datenträger", "gesamt": platz.total, "frei": platz.free,
+                "system": False})
+        return ergebnis
+
+    def kennung(self, wurzel):
+        ort = wurzel.rstrip("/")
+        for geraet, punkt, art in einhaengungen():
+            if punkt == ort:
+                return self._id(geraet, art)
+        return None
+
+    def autostart(self, setzen=None):
+        if setzen is False:
+            raise NasFehler("Den Autostart steuert der Netzwerk-Core (Dienst dort stoppen).")
+        return True
+
+
+class Os:
+    """app.py laesst den Echtbetrieb nur bei os.name == 'nt' zu."""
+    name = "nt"
+
+    def __getattr__(self, was):
+        return getattr(os, was)
+
+
+_admin_setzen = Nas.admin_setzen
+_uebersicht = Nas.uebersicht
+
+
+def admin_setzen(self, kennwort):
+    _admin_setzen(self, kennwort)
+    try:                                     # Erstkennwort geaendert: Zettel weg
+        if KENNWORT.is_file() and KENNWORT.read_text().strip() != kennwort:
+            KENNWORT.unlink()
+    except OSError:
+        pass
+
+
+def uebersicht(self):
+    u = _uebersicht(self)
+    for f in u["freigaben"]:
+        f["anzeige"] = f["anzeige"].replace("\\", "/")
+    return u
+
+
+def erstkennwort(nas):
+    """Die Einrichtung geht sonst nur am Rechner selbst - ohne Bildschirm unmoeglich."""
+    if nas.konfig["admin"]:
+        return
+    kennwort = secrets.token_urlsafe(12)
+    fd = os.open(KENNWORT, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(kennwort + "\n")
+    nas.admin_setzen(kennwort)
+    print(f"Erstkennwort fuer die Verwaltung steht in {KENNWORT}", flush=True)
+
+
+class NasLinux(Nas):
+    def __init__(self, *args):
+        super().__init__(*args)
+        if not self.system.demo:
+            erstkennwort(self)
+
+
+if __name__ == "__main__":
+    Nas.admin_setzen = admin_setzen
+    Nas.uebersicht = uebersicht
+    app.Windows, app.Nas, app.os = Linux, NasLinux, Os()
+    sys.exit(app.main())
+NC_NAS_EOF
 
 # ---------------------------------------------------------------------------
 # Netzwerk: Brume 2 als reiner Netzwerkteilnehmer (kein Routing)
