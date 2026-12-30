@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v2.2.4 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
+#  Netzwerk-Core Installer v2.2.6 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
 #  Ubuntu/Debian (als root):    sudo sh netzwerk-core-install.sh
@@ -78,6 +78,7 @@ wallbox|Huawei-Wallbox-Dashboard|Huawei-Wallbox-Dashboard-MK1|8106|app.py|||Huaw
 skoda|Skoda-Dashboard|Skoda-Dashboard-MK1|8110|app.py|||Skoda (z. B. Epiq): Fahrzeugdaten ueber die MySkoda-API auf Webseite und MQTT|--port 8110 --host 0.0.0.0 --kein-browser
 cupra|Cupra-Dashboard|Cupra-Dashboard-MK1|8112|app.py|||Cupra (z. B. Raval): Fahrzeugdaten ueber das EU-Data-Act-Portal auf Webseite und MQTT|--port 8112 --host 0.0.0.0 --kein-browser
 nas|NAS-Dashboard|NAS-Dashboard-MK1|8120|app.py|||Ordner von Datenlaufwerken im Netzwerk freigeben (WebDAV Port 8121; Erstkennwort in /root/Netzwerk-Core/nas-kennwort.txt)|--port 8120 --dateiport 8121 --host 0.0.0.0 --kein-browser
+anwesenheit|BT-Anwesenheit|BT-Anwesenheit-MK1|8122|app.py||XDG_CONFIG_HOME=/root/Netzwerk-Core/apps/anwesenheit/daten|Bluetooth-Anwesenheit per MQTT (braucht Bluetooth-Adapter; Passwort in apps/anwesenheit/daten/BT-Anwesenheit-MK1/config.json)|--port 8122 --kein-browser
 sysmon|System-Monitor MQTT|System-Monitor-MQTT-MK1|8096|main.py|||Systemwerte (CPU, RAM, Temperaturen, Lueftung) des Routers per MQTT senden|--service
 kachel|MQTT Kachel-Dashboard|MQTT-Kachel-Dashboard-MK1|8085|app.py|||MQTT-Topics als Kacheln mit Symbolen und Schwellwerten|
 klingel|Klingelbildschirm|MQTT-Klingelbildschirm-MK3|8081|@install.sh|||Klingel-Dashboard mit Kamerabild und Tueroeffner (Einrichtung: Port 8083)|
@@ -239,6 +240,7 @@ is_stopped() { [ -f "$BASE/stopped/$1" ]; }
 sys_pkgs() {   # id
     case "$1" in
         sentinel) if [ "$NC_OS" = openwrt ]; then want="python3-numpy python3-sqlite3 ffmpeg ffprobe"; else want="python3-numpy ffmpeg"; fi ;;
+        anwesenheit) if [ "$NC_OS" = openwrt ]; then want="bluez-daemon kmod-bluetooth"; else want="bluez"; fi ;;
         *) return 0 ;;
     esac
     miss=""
@@ -495,6 +497,13 @@ python_deps() {
     if [ "$id" = nas ] && ! $PYBIN -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
         grep -v -i -E '^(jaraco|more-itertools)' "$tmp/req.txt" > "$tmp/req.nas"; mv -f "$tmp/req.nas" "$tmp/req.txt"
     fi
+    # Anwesenheit: bleak 3.x braucht Python 3.10; dbus-fast ohne C-Compiler als reines Python bauen
+    if [ "$id" = anwesenheit ]; then
+        export SKIP_CYTHON=1
+        if ! $PYBIN -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
+            sed 's/^bleak==.*/bleak/' "$tmp/req.txt" > "$tmp/req.bt"; mv -f "$tmp/req.bt" "$tmp/req.txt"
+        fi
+    fi
     if ! grep -q '[^[:space:]]' "$tmp/req.txt"; then
         mkdir -p "$appdir/.pylibs"     # nur Standardbibliothek noetig
         echo none > "$appdir/.nc_req"
@@ -707,7 +716,7 @@ deploy_app() {   # id
         oldwd=$(cat "$appdir/.nc_workdir" 2>/dev/null); [ -d "$oldwd" ] || oldwd="$appdir"
         for f in "$oldwd"/*.json "$appdir"/*.json; do [ -f "$f" ] && cp_n "$f" "$tmp/keep"; done
         "$INITD/nc-$id" stop 2>/dev/null
-        find "$appdir" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+        find "$appdir" -mindepth 1 -maxdepth 1 ! -name daten -exec rm -rf {} +    # Datenordner bleibt
     fi
     echo "$repo" > "$appdir/.nc_repo"
 
@@ -796,6 +805,10 @@ deploy_app() {   # id
 
     # Abhaengigkeiten (Python oder Node.js, je nach Startdatei)
     sys_pkgs "$id"
+    # Bluetooth-Dienst auf dem Router einschalten (Ubuntu macht das selbst)
+    if [ "$id" = anwesenheit ] && [ "$NC_OS" = openwrt ] && [ -x /etc/init.d/bluetoothd ]; then
+        /etc/init.d/bluetoothd enable 2>/dev/null; /etc/init.d/bluetoothd start 2>/dev/null
+    fi
     case "$entry" in
         *.js) node_deps ;;
         *)    python_deps ;;
@@ -1577,7 +1590,7 @@ cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 import base64, hashlib, hmac, json, os, platform, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "2.2.4"
+NC_VERSION = "2.2.6"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"
@@ -2135,7 +2148,7 @@ let busy=false;
 function el(t,c,x){const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e;}
 let last=null,openId=null,helpOpen=false,openSig='',offOpen=false;
 const GROUPS=[
-  ['IoT / SmartHome',['mosquitto','flow','dashboard','makro','diagram','kachel','klingel','sentinel','homekit','solar','matter','hmip','bosch','energie','siemens','wallbox','skoda','cupra']],
+  ['IoT / SmartHome',['mosquitto','flow','dashboard','makro','diagram','kachel','klingel','sentinel','homekit','solar','matter','hmip','bosch','energie','siemens','wallbox','skoda','cupra','anwesenheit']],
   ['Planungs Tools',['netzwerkplan','rohrleitung','kabelmanager','ablaufplan']],
   ['Werkstatt',['bambu']],
   ['Sonstiges',['overwatch','outfit','chat','sysmon','nas']]];
@@ -2155,6 +2168,7 @@ const GEN={
  energie:['#f59e0b','<path d="M13 2L5 13.5h6L10 22l9-12h-6z"/>'],
  skoda:['#16a34a','<path d="M4 15v-3l2-4h12l2 4v3"/><path d="M4 15h16v2H4z"/><circle cx="8" cy="17.5" r="1.3"/><circle cx="16" cy="17.5" r="1.3"/>'],
  cupra:['#b45309','<path d="M4 15v-3l2-4h12l2 4v3"/><path d="M4 15h16v2H4z"/><circle cx="8" cy="17.5" r="1.3"/><circle cx="16" cy="17.5" r="1.3"/>'],
+ anwesenheit:['#2563eb','<path d="M7 7l10 10-5 4V3l5 4L7 17"/>'],
  wallbox:['#16a34a','<rect x="6" y="3" width="12" height="13" rx="2"/><path d="M13 6l-2 3h3l-2 3"/><path d="M12 16v2.5a2 2 0 0 0 2 2h1.5"/>'],
  siemens:['#0e7490','<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="13" r="4"/><path d="M8 7h8"/>'],
  sentinel:['#0f766e','<path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><circle cx="12" cy="11" r="2.5"/>'],
@@ -3167,6 +3181,10 @@ def app_mqtt_hosts(aid):
     """MQTT-Broker-Adressen aus den JSON-Konfigdateien eines Dienstes (nur Felder unter mqtt/broker)."""
     base = os.path.join(APPS_DIR, aid)
     dirs = [base, os.path.join(base, "data"), os.path.join(base, "daten")]
+    try:    # manche Dienste legen ihre Einstellungen eine Ebene tiefer ab (daten/<Name>/)
+        dirs += sorted(e.path for e in os.scandir(dirs[-1]) if e.is_dir())
+    except OSError:
+        pass
     wd = read(os.path.join(base, ".nc_workdir"), 500)
     if wd:
         dirs += [wd, os.path.join(wd, "data"), os.path.join(wd, "daten")]

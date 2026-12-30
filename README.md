@@ -1,13 +1,13 @@
 # Network-Core-MK1
 
-Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.2.4**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
+Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.2.6**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
 
 ![Oberfläche des Netzwerk-Core](docs/oberflaeche.png)
 
 ## Was wird installiert?
 
 - `nano`, `mosquitto` (MQTT-Broker, Port 1883)
-- bis zu 27 Anwendungen aus GitHub (Katalog), jeweils mit Autostart – **nur die, die du installierst** (siehe unten)
+- bis zu 28 Anwendungen aus GitHub (Katalog), jeweils mit Autostart – **nur die, die du installierst** (siehe unten)
 - die Statusseite **Netzwerk-Core** auf Port **8090**
 
 | Anwendung | Port |
@@ -30,6 +30,7 @@ Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/De
 | Huawei-Wallbox-Dashboard (11-kW-Wallbox, Modbus; optional OCPP auf Port 8887 – Port 8095 des Repos ist durch das Wetter-Outfit belegt, der Netzwerk-Core nutzt 8106) | 8106 |
 | Skoda-Dashboard (Fahrzeugdaten über die MyŠkoda-API, braucht Internet; Schlüssel und VIN in den Einstellungen) | 8110 |
 | Cupra-Dashboard (Fahrzeugdaten über das EU-Data-Act-Portal, braucht Internet; Zugangsdaten in den Einstellungen) | 8112 |
+| BT-Anwesenheit (Bluetooth-Anwesenheit per MQTT, siehe unten) | 8122 |
 | NAS-Dashboard (Ordner im Netzwerk freigeben, siehe unten; Dateizugriff über WebDAV auf Port 8121) | 8120 / 8121 |
 | MQTT Kachel-Dashboard | 8085 |
 | Klingelbildschirm (MK3) | 8081 / 8082 (Anzeigen), 8083 (Einrichtung, Button *Öffnen*) |
@@ -93,6 +94,15 @@ Gibt einzelne Ordner von angeschlossenen Datenlaufwerken im Netzwerk frei (eigen
 - **Laufwerke:** Angeboten werden nur Datenträger, die unter `/mnt`, `/media`, `/run/media`, `/tmp/mountd`, `/srv` oder `/data` eingehängt sind (ext2/3/4, vfat, exFAT, NTFS, btrfs, XFS, F2FS, HFS+). Die Systempartition und ganze Laufwerke sind nicht freigebbar. Das Einhängen übernimmt das System, nicht das NAS-Dashboard.
 - **Zugriff auf die Dateien:** `http://<IP>:8121/<Freigabe>` (WebDAV).
 - **Grenzen:** Der Dienst läuft als root und überträgt unverschlüsselt (HTTP) – nur im eigenen Netz verwenden, keine Portweiterleitung. Beim Verschieben auf ein anderes System ziehen Benutzer und Freigaben mit, die Dateien nicht; die Freigaben werden erst aktiv, wenn das Laufwerk dort angesteckt ist.
+
+## BT-Anwesenheit
+
+- **Umstieg von der Kachel „Anwesenheit“ (2.2.5):** Nach dem Update des Netzwerk-Cores an der Kachel *Update* drücken. Personen, Einstellungen und Passwort werden übernommen.
+
+- **Hardware:** Das System braucht Bluetooth. Der Brume 2 hat keines; dort ist ein USB-Bluetooth-Adapter nötig, den OpenWrt unterstützt.
+- **Unterstützung:** Die App ist für Windows und macOS geschrieben. Unter Linux (BlueZ) ist der Betrieb nicht offiziell vorgesehen und noch nicht mit echter Hardware getestet. Auf dem Router kann dem Python die Unterstützung für Bluetooth-Sockets fehlen; dann funktioniert die Art „Bluetooth-Adresse“ (iPhone, Watch, Android) nicht, nur die BLE-Arten.
+- **Anmelden:** Seite auf Port 8122, Benutzername beliebig. Das Passwort steht unter `web.passwort` in `/root/Netzwerk-Core/apps/anwesenheit/daten/BT-Anwesenheit-MK1/config.json`.
+- Der Web-Port wird vom Netzwerk-Core vorgegeben; eine Änderung in den Einstellungen der App wirkt nicht.
 
 ## Siemens-Dashboard und Python 3.13
 
