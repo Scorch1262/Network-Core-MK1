@@ -1,6 +1,6 @@
 #!/bin/sh
 # ============================================================================
-#  Netzwerk-Core Installer v2.2.6 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
+#  Netzwerk-Core Installer v2.2.7 fuer GL.iNet Brume 2 (OpenWrt) und Ubuntu/Debian
 #
 #  Einmal per SSH ausfuehren:   sh netzwerk-core-install.sh
 #  Ubuntu/Debian (als root):    sudo sh netzwerk-core-install.sh
@@ -73,7 +73,7 @@ hmip|HmIP-MQTT-Bridge|HmIP-MQTT-Bridge-MK1|8099|app.py|||Homematic-IP-Sensoren (
 solar|Huawei-Solar-Dashboard|Huawei-Solar-Dashboard-MK1|8093|app.py|||Huawei-Wechselrichter und Akkus: Webseite und MQTT
 bosch|Bosch-WP-Dashboard|Bosch-WP-Dashboard-MK1|8084|app.py|||Bosch-Waermepumpe (Connect-Key K40RF) auf Webseite und MQTT
 energie|Energie-Dashboard|Energie-Dashboard-MK2|8100|app.py|||Energie: Waermepumpe, Solar und Stromzaehler auf Webseite und MQTT
-siemens|Siemens-Dashboard|Siemens-Dashboard-MK1|8105|app.py|||Siemens-Geschirrspueler und Induktionskochfeld lokal auslesen (braucht Python 3.13)|--port 8105 --host 0.0.0.0 --kein-browser
+siemens|Küchen-Dashboard|Kuechen-Dashboard-MK1|8105|app.py|||Siemens-Geschirrspueler, Induktionskochfeld und Xiaomi-Fritteuse lokal (braucht Python 3.13)|--port 8105 --host 0.0.0.0 --kein-browser
 wallbox|Huawei-Wallbox-Dashboard|Huawei-Wallbox-Dashboard-MK1|8106|app.py|||Huawei-Wallbox (11 kW) auf Webseite und MQTT auslesen
 skoda|Skoda-Dashboard|Skoda-Dashboard-MK1|8110|app.py|||Skoda (z. B. Epiq): Fahrzeugdaten ueber die MySkoda-API auf Webseite und MQTT|--port 8110 --host 0.0.0.0 --kein-browser
 cupra|Cupra-Dashboard|Cupra-Dashboard-MK1|8112|app.py|||Cupra (z. B. Raval): Fahrzeugdaten ueber das EU-Data-Act-Portal auf Webseite und MQTT|--port 8112 --host 0.0.0.0 --kein-browser
@@ -441,7 +441,7 @@ resolve_entry() {   # workdir entry
 }
 
 # Python-Abhaengigkeiten je Anwendung isoliert in .pylibs
-# Manche Dienste brauchen ein neueres Python als das System (z. B. Siemens-Dashboard: 3.13)
+# Manche Dienste brauchen ein neueres Python als das System (z. B. Küchen-Dashboard: 3.13)
 find_py313() {
     for _c in python3.14 python3.13 python3 "$BASE"/py/cpython-3.1[3-9]*/bin/python3; do
         _p=$(command -v "$_c" 2>/dev/null || ls "$_c" 2>/dev/null | head -1)
@@ -537,7 +537,7 @@ python_deps() {
     fi
     # pycryptodome nicht lauffaehig (kein Wheel, kein Compiler)? Dann reine Python-Variante (nur AES + Random)
     if grep -qi '^pycryptodome' "$tmp/req.txt" 2>/dev/null \
-       && ! PYTHONPATH="$appdir/.pylibs" $PYBIN -c 'from Crypto.Cipher import AES; from Crypto.Random import get_random_bytes; AES.new(b"0"*16, AES.MODE_CBC, b"0"*16).encrypt(b"0"*16)' 2>/dev/null; then
+       && ! PYTHONPATH="$appdir/.pylibs" $PYBIN -c 'from Crypto.Cipher import AES; from Crypto.Random import get_random_bytes; from Crypto.Util.Padding import pad; AES.new(b"0"*16, AES.MODE_CBC, b"0"*16).encrypt(b"0"*16)' 2>/dev/null; then
         $PYBIN "$BASE/bin/nc-aesshim.py" "$appdir/.pylibs" >/dev/null 2>&1 \
             && log "HINWEIS: pycryptodome nicht installierbar - verwende die reine Python-Variante (AES, etwas langsamer)"
     fi
@@ -1228,11 +1228,32 @@ def new(key, mode=MODE_ECB, *args, **kw):
     return _Cipher(key, mode, iv)
 '''
 
+PADDING_SRC = '''# PKCS#7 wie Crypto.Util.Padding (nur dieses Verfahren)
+def pad(data, block_size, style="pkcs7"):
+    if style != "pkcs7":
+        raise ValueError("Nur PKCS#7")
+    n = block_size - len(data) % block_size
+    return bytes(data) + bytes([n]) * n
+
+
+def unpad(data, block_size, style="pkcs7"):
+    if style != "pkcs7":
+        raise ValueError("Nur PKCS#7")
+    if not data or len(data) % block_size:
+        raise ValueError("Padding is incorrect.")
+    n = data[-1]
+    if not 1 <= n <= block_size or bytes(data[-n:]) != bytes([n]) * n:
+        raise ValueError("PKCS#7 padding is incorrect.")
+    return bytes(data[:-n])
+'''
+
 FILES = {
     "Crypto/__init__.py": "# Netzwerk-Core: reine Python-Ersatzvariante (nur AES und Random)\n",
     "Crypto/Cipher/__init__.py": "",
     "Crypto/Cipher/AES.py": AES_SRC,
     "Crypto/Random/__init__.py": "import os as _os\n\n\ndef get_random_bytes(n):\n    return _os.urandom(n)\n",
+    "Crypto/Util/__init__.py": "",
+    "Crypto/Util/Padding.py": PADDING_SRC,
 }
 
 target = sys.argv[1]
@@ -1590,7 +1611,7 @@ cat > "$BASE/bin/nc-core.py" <<'NC_CORE_EOF'
 import base64, hashlib, hmac, json, os, platform, re, shutil, socket, subprocess, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-NC_VERSION = "2.2.6"
+NC_VERSION = "2.2.7"
 BASE = os.environ.get("NC_BASE", "/root/Netzwerk-Core")
 PORT = int(os.environ.get("NC_PORT", "8090"))
 OWNER = "Scorch1262"

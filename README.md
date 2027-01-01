@@ -1,6 +1,6 @@
 # Network-Core-MK1
 
-Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.2.6**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
+Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/Debian**: Das Skript richtet Basis-Pakete und die Statusseite **„Netzwerk-Core“** (Version **2.2.7**) ein. Die Dienste wählst du danach selbst auf der Statusseite aus – mit Kacheln, Statusanzeige, Versionsnummer, Stoppen/Starten, Update-Buttons und Verschieben auf andere Systeme.
 
 ![Oberfläche des Netzwerk-Core](docs/oberflaeche.png)
 
@@ -26,7 +26,7 @@ Einrichtung für einen **GL.iNet Brume 2 (GL-MT2500, OpenWrt)** oder **Ubuntu/De
 | Bosch-WP-Dashboard | 8084 |
 | Energie-Dashboard | 8100 |
 | Sentinel MK2 (Bewegungserkennung, braucht numpy und ffmpeg; Port 8101, weil 8098 die Matter-Bridge nutzt) | 8101 |
-| Siemens-Dashboard (Geschirrspüler und Induktionskochfeld, braucht Python 3.13, siehe unten) | 8105 |
+| Küchen-Dashboard (Geschirrspüler, Induktionskochfeld und Xiaomi-Fritteuse, braucht Python 3.13, siehe unten) | 8105 |
 | Huawei-Wallbox-Dashboard (11-kW-Wallbox, Modbus; optional OCPP auf Port 8887 – Port 8095 des Repos ist durch das Wetter-Outfit belegt, der Netzwerk-Core nutzt 8106) | 8106 |
 | Skoda-Dashboard (Fahrzeugdaten über die MyŠkoda-API, braucht Internet; Schlüssel und VIN in den Einstellungen) | 8110 |
 | Cupra-Dashboard (Fahrzeugdaten über das EU-Data-Act-Portal, braucht Internet; Zugangsdaten in den Einstellungen) | 8112 |
@@ -104,9 +104,12 @@ Gibt einzelne Ordner von angeschlossenen Datenlaufwerken im Netzwerk frei (eigen
 - **Anmelden:** Seite auf Port 8122, Benutzername beliebig. Das Passwort steht unter `web.passwort` in `/root/Netzwerk-Core/apps/anwesenheit/daten/BT-Anwesenheit-MK1/config.json`.
 - Der Web-Port wird vom Netzwerk-Core vorgegeben; eine Änderung in den Einstellungen der App wirkt nicht.
 
-## Siemens-Dashboard und Python 3.13
+## Küchen-Dashboard und Python 3.13
 
-Das Siemens-Dashboard braucht Python **3.13** (seine Bibliothek `home-disconnect` verlangt das). Der Netzwerk-Core nutzt ein vorhandenes Python 3.13 oder lädt beim Installieren des Dienstes selbst eines herunter (über das Werkzeug `uv`, nach `/root/Netzwerk-Core/py`, ohne das System-Python zu verändern). Dafür braucht das System Internetzugang zu PyPI und GitHub. Auf Ubuntu 25.04 und neuer ist Python 3.13 ohnehin vorhanden. Schlägt der Download fehl, steht im Installationsprotokoll der Grund. Auf dem Router (OpenWrt/musl, kein Compiler) gibt es für `pycryptodome` oft kein passendes Fertigpaket; dann versucht der Netzwerk-Core erst vorgefertigte musl-Pakete und nutzt sonst eine mitgelieferte reine Python-Variante für AES (etwas langsamer, für die Datenmengen des Dashboards unerheblich). Die Geräteschlüssel (ZIP aus dem Home Connect Profile Downloader) werden in den Einstellungen des Dienstes importiert und liegen im Ordner `daten` des Dienstes; sie sind in Sicherungen und beim Verschieben enthalten.
+- **Früher „Siemens-Dashboard“:** Nach dem Update des Netzwerk-Cores an der Kachel *Update* drücken. Geräte, Einstellungen und Verlauf im Ordner `daten` bleiben erhalten.
+- **Alte Sicherungen:** Unter dem alten Namen angelegte Sicherungen (`siemens-daten-….zip`) lassen sich an der Kachel *Küchen-Dashboard* einspielen. Die interne Kennung bleibt `siemens`, daher heißen auch neue Sicherungen so.
+
+Das Küchen-Dashboard braucht Python **3.13** (seine Bibliothek `home-disconnect` verlangt das). Der Netzwerk-Core nutzt ein vorhandenes Python 3.13 oder lädt beim Installieren des Dienstes selbst eines herunter (über das Werkzeug `uv`, nach `/root/Netzwerk-Core/py`, ohne das System-Python zu verändern). Dafür braucht das System Internetzugang zu PyPI und GitHub. Auf Ubuntu 25.04 und neuer ist Python 3.13 ohnehin vorhanden. Schlägt der Download fehl, steht im Installationsprotokoll der Grund. Auf dem Router (OpenWrt/musl, kein Compiler) gibt es für `pycryptodome` oft kein passendes Fertigpaket; dann versucht der Netzwerk-Core erst vorgefertigte musl-Pakete und nutzt sonst eine mitgelieferte reine Python-Variante für AES (etwas langsamer, für die Datenmengen des Dashboards unerheblich). Die Geräteschlüssel (ZIP aus dem Home Connect Profile Downloader) werden in den Einstellungen des Dienstes importiert und liegen im Ordner `daten` des Dienstes; sie sind in Sicherungen und beim Verschieben enthalten.
 
 ## Dienste auswählen (ab 2.0.0)
 
